@@ -1,0 +1,186 @@
+{
+  "files": [
+    {
+      "name": "Splited_Merged01_part1.csv",
+      "sha256": "551bdb4ac0fc23270eca4055a8270889c89aa70302a1d71273c34412f42766f1"
+    },
+    {
+      "name": "Splited_Merged01_part2.csv",
+      "sha256": "951a281b92780b8ffe58e0f86a727afd68499c34f336c590448ce751c2c7aca3"
+    },
+    {
+      "name": "Splited_Merged01_part3.csv",
+      "sha256": "c890290fd3d4541bca3bb5a6c17f8eb851cfb6086237f65849b1a07a883d3a24"
+    },
+    {
+      "name": "Splited_Merged01_part4.csv",
+      "sha256": "294677a921601eb371c8c03e769efa1307d8dfe983f73252e2bbd36ff5d89670"
+    },
+    {
+      "name": "Splited_Merged02_part1.csv",
+      "sha256": "2f0161dad296579a7afb6ca39a3715d0c1155008b20bf90db52c7f81f36534e7"
+    },
+    {
+      "name": "Splited_Merged02_part2.csv",
+      "sha256": "cd2d14f44fae1f67af35f427f99a635155cfffbb403de51173eb72cfdcde3079"
+    },
+    {
+      "name": "Splited_Merged02_part3.csv",
+      "sha256": "57c6b845c8749e804a4ecafaa97517ae97d53cfe4d9c655b67c958dc020bf30b"
+    },
+    {
+      "name": "Splited_Merged02_part4.csv",
+      "sha256": "1efc749fc770cd7f9d3cf75e8e10a07bbff440f2e32b8bb8f4c19914e7eb094c"
+    },
+    {
+      "name": "Splited_Merged03_part1.csv",
+      "sha256": "268409e9115cbef9b35c928864a7c8db7299771083e289a6f689a0030bb1c151"
+    },
+    {
+      "name": "Splited_Merged03_part2.csv",
+      "sha256": "9e356a6e1b00deb4a03bb18eaabe91f22a2dacf7622db54bda4fa9441a8c4c79"
+    },
+    {
+      "name": "Splited_Merged03_part3.csv",
+      "sha256": "883bf4128408034970a1b99a245c48beb903e5dc05e520a9e6c8c527f3703d80"
+    },
+    {
+      "name": "Splited_Merged03_part4.csv",
+      "sha256": "ad8989a0acb44d769d3f733d0a42feb60c545bc1d6205974d9fda1dae705d947"
+    }
+  ],
+  "raw_rows": 2158185,
+  "raw_label_counts": {
+    "DDOS-ICMP_FLOOD": 329830,
+    "DDOS-UDP_FLOOD": 247971,
+    "DDOS-TCP_FLOOD": 205674,
+    "DDOS-PSHACK_FLOOD": 188419,
+    "DDOS-SYN_FLOOD": 186790,
+    "DDOS-RSTFINFLOOD": 185891,
+    "DDOS-SYNONYMOUSIP_FLOOD": 165555,
+    "DOS-UDP_FLOOD": 152300,
+    "DOS-TCP_FLOOD": 122589,
+    "DOS-SYN_FLOOD": 92924,
+    "BENIGN": 50678,
+    "MIRAI-GREETH_FLOOD": 45719,
+    "MIRAI-UDPPLAIN": 40798,
+    "MIRAI-GREIP_FLOOD": 34203,
+    "DDOS-ICMP_FRAGMENTATION": 20733,
+    "VULNERABILITYSCAN": 17262,
+    "MITM-ARPSPOOFING": 14162,
+    "DDOS-ACK_FRAGMENTATION": 13231,
+    "DDOS-UDP_FRAGMENTATION": 13060,
+    "DNS_SPOOFING": 8323,
+    "RECON-HOSTDISCOVERY": 6290,
+    "RECON-OSSCAN": 4390,
+    "RECON-PORTSCAN": 3777,
+    "DOS-HTTP_FLOOD": 3383,
+    "DDOS-HTTP_FLOOD": 1347,
+    "DDOS-SLOWLORIS": 1052,
+    "DICTIONARYBRUTEFORCE": 603,
+    "BROWSERHIJACKING": 263,
+    "COMMANDINJECTION": 237,
+    "SQLINJECTION": 234,
+    "XSS": 206,
+    "BACKDOOR_MALWARE": 133,
+    "RECON-PINGSWEEP": 95,
+    "UPLOADING_ATTACK": 63
+  },
+  "cleaning": {
+    "rows_in": 2158185,
+    "rows_nonfinite_dropped": 44,
+    "redundant_cols_dropped": [
+      "LLC",
+      "Tot size"
+    ],
+    "rows_out": 2158141
+  },
+  "cap_per_label": 10000,
+  "cap_seed": 2027,
+  "study_rows": 261070,
+  "study_label_counts": {
+    "BENIGN": 50674,
+    "DDOS-UDP_FLOOD": 10000,
+    "MITM-ARPSPOOFING": 10000,
+    "DDOS-ICMP_FLOOD": 10000,
+    "DDOS-PSHACK_FLOOD": 10000,
+    "DDOS-SYN_FLOOD": 10000,
+    "DDOS-SYNONYMOUSIP_FLOOD": 10000,
+    "VULNERABILITYSCAN": 10000,
+    "DDOS-ICMP_FRAGMENTATION": 10000,
+    "DDOS-TCP_FLOOD": 10000,
+    "DDOS-RSTFINFLOOD": 10000,
+    "DOS-SYN_FLOOD": 10000,
+    "DOS-TCP_FLOOD": 10000,
+    "DOS-UDP_FLOOD": 10000,
+    "MIRAI-UDPPLAIN": 10000,
+    "MIRAI-GREIP_FLOOD": 10000,
+    "DDOS-ACK_FRAGMENTATION": 10000,
+    "MIRAI-GREETH_FLOOD": 10000,
+    "DDOS-UDP_FRAGMENTATION": 10000,
+    "DNS_SPOOFING": 8323,
+    "RECON-HOSTDISCOVERY": 6290,
+    "RECON-OSSCAN": 4390,
+    "RECON-PORTSCAN": 3777,
+    "DOS-HTTP_FLOOD": 3383,
+    "DDOS-HTTP_FLOOD": 1347,
+    "DDOS-SLOWLORIS": 1052,
+    "DICTIONARYBRUTEFORCE": 603,
+    "BROWSERHIJACKING": 263,
+    "COMMANDINJECTION": 237,
+    "SQLINJECTION": 234,
+    "XSS": 206,
+    "BACKDOOR_MALWARE": 133,
+    "RECON-PINGSWEEP": 95,
+    "UPLOADING_ATTACK": 63
+  },
+  "study_family_counts": {
+    "DDoS": 102399,
+    "Benign": 50674,
+    "DoS": 33383,
+    "Mirai": 30000,
+    "Recon": 24552,
+    "Spoofing": 18323,
+    "Web": 1136,
+    "BruteForce": 603
+  },
+  "features": [
+    "Header_Length",
+    "Protocol Type",
+    "Time_To_Live",
+    "Rate",
+    "fin_flag_number",
+    "syn_flag_number",
+    "rst_flag_number",
+    "psh_flag_number",
+    "ack_flag_number",
+    "ece_flag_number",
+    "cwr_flag_number",
+    "ack_count",
+    "syn_count",
+    "fin_count",
+    "rst_count",
+    "HTTP",
+    "HTTPS",
+    "DNS",
+    "Telnet",
+    "SMTP",
+    "SSH",
+    "IRC",
+    "TCP",
+    "UDP",
+    "DHCP",
+    "ARP",
+    "ICMP",
+    "IGMP",
+    "IPv",
+    "Tot sum",
+    "Min",
+    "Max",
+    "AVG",
+    "Std",
+    "IAT",
+    "Number",
+    "Variance"
+  ]
+}

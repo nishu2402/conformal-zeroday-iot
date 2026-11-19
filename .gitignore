@@ -1,0 +1,17 @@
+# Raw and derived data are not redistributed; rebuild them with scripts/prepare_data.py
+data/*.csv
+data/*.parquet
+data/raw/
+!data/study_manifest.json
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+# Logs and local outputs
+logs/
+*.log
+paper_numbers/
+.DS_Store

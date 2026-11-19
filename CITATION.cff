@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper below."
+title: "Conformal open-set triage of zero-day attacks in IoT networks (code)"
+authors:
+  - family-names: Chasmawala
+    given-names: Nisarg K
+    affiliation: Birmingham City University
+  - family-names: Kumar
+    given-names: Jatin
+    affiliation: Birmingham City University
+license: MIT
+repository-code: "https://github.com/nishu2402/conformal-zeroday-iot"
+preferred-citation:
+  type: conference-paper
+  title: "Silent, Mislabelled or Novel? Conformal Open-Set Triage of Zero-Day Attacks in IoT Networks"
+  authors:
+    - family-names: Chasmawala
+      given-names: Nisarg K
+    - family-names: Kumar
+      given-names: Jatin
+  conference:
+    name: "5th International Conference on Computing, IoT and Data Analytics (ICCIDA 2027)"
+  year: 2027
