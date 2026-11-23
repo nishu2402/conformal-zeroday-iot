@@ -1,0 +1,9 @@
+{
+  "dataset": "toniot",
+  "n_features_probed": 88,
+  "max_family_macro_f1_kept": 0.6857367825877934,
+  "argmax_family_macro_f1_kept": "src_ip_bytes",
+  "max_auroc_kept": 0.7854692378883747,
+  "argmax_auroc_kept": "proto=tcp",
+  "excluded": {}
+}

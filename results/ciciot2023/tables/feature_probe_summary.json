@@ -1,0 +1,34 @@
+{
+  "dataset": "ciciot2023",
+  "n_features_probed": 37,
+  "max_family_macro_f1_kept": 0.43767147886132807,
+  "argmax_family_macro_f1_kept": "Max",
+  "max_auroc_kept": 0.8928276667792402,
+  "argmax_auroc_kept": "HTTPS",
+  "excluded": {
+    "Tot sum": {
+      "auroc": 0.686938071330381,
+      "family_macro_f1": 0.4292280818771197
+    },
+    "ack_count": {
+      "auroc": 0.783853247254237,
+      "family_macro_f1": 0.22255358167731548
+    },
+    "Number": {
+      "auroc": 0.8940200839544696,
+      "family_macro_f1": 0.1824629998582616
+    },
+    "syn_count": {
+      "auroc": 0.6149590497210239,
+      "family_macro_f1": 0.13557086245353867
+    },
+    "rst_count": {
+      "auroc": 0.5659429476342914,
+      "family_macro_f1": 0.11080989272846173
+    },
+    "fin_count": {
+      "auroc": 0.5231679320087713,
+      "family_macro_f1": 0.0885539911992327
+    }
+  }
+}

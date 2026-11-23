@@ -1,372 +1,432 @@
-"""Write the numbers and tables quoted in the paper from the aggregated results.
+"""Write every number and table quoted in the paper from the aggregated results.
 
-Every number that appears in the paper comes from this script, so the text
-cannot drift from the CSV files.
+The paper never types a result by hand: numbers.tex defines one macro per quoted
+number and the tab_*.tex files hold the tables, so the text cannot drift from the
+CSV files.
 
 Usage:
-    python scripts/export_latex.py --tables results/tables --raw results/raw \
-        --latency results/tables/latency.json --out paper_numbers
+    python scripts/export_latex.py --results results --data data --out paper_numbers
 
-The main run uses the window-invariant features. If the run with all features
-(results/tables_full, results/raw_full) and the window check exist, the script
-also writes the macros that compare the two feature sets.
+Inputs: results/<dataset>/tables/*.csv and *.json (aggregate_all.py, feature_probe.py,
+latency.py, check_window_features.py), results/summary/stats.json and the data
+manifests data/<dataset>_manifest.json. Missing optional inputs (latency, the
+all-feature CICIoT2023 run) are skipped with a warning.
 """
 
 import argparse
-import glob
 import json
 import os
 
 import numpy as np
 import pandas as pd
 
-FAMS = ["DDoS", "DoS", "Mirai", "Recon", "Spoofing", "Web", "BruteForce"]
-FLOODS = ["DDoS", "DoS", "Mirai"]
-LOWRATE = ["Recon", "Spoofing", "Web", "BruteForce"]
-FAM_TEX = {"DDoS": "DDoS", "DoS": "DoS", "Mirai": "Mirai", "Recon": "Recon",
-           "Spoofing": "Spoofing", "Web": "Web", "BruteForce": "Brute force"}
+DATASETS = ["ciciot2023", "toniot", "unswnb15"]
+DS_TEX = {"ciciot2023": "CICIoT2023", "toniot": "TON\\_IoT", "unswnb15": "UNSW-NB15"}
+DS_MAC = {"ciciot2023": "Cic", "toniot": "Ton", "unswnb15": "Unsw"}
+FLOODS_CIC = ["DDoS", "DoS", "Mirai"]
+
+# Rows of the main results table: (system in the results, its AUROC score, label, calibrated?)
+OUTCOME_ROWS = [("ClosedSet", None, "Closed-set LightGBM", False),
+                ("MSP-OSR", "1-MSP", "MSP threshold, LightGBM", False),
+                ("Energy-OSR", "-NegEnergy", "Energy threshold, LightGBM", False),
+                ("DeepMSP-OSR", "D-MSP", "MSP threshold, encoder", False),
+                ("DeepEnergy-OSR", "D-Energy", "Energy threshold, encoder", False),
+                ("Gate-IF", "IF", "Gate: Isolation Forest", True),
+                ("Gate-AE", "AE", "Gate: autoencoder", True),
+                ("Gate-kNN", "kNN", "Gate: kNN, raw features", True),
+                ("Gate-DMaha", "DMaha", "Gate: Mahalanobis, emb.", True),
+                ("Gate-DkNN", "DkNN", "Gate: deep kNN, emb.", True),
+                ("Gate-Sup", "Sup", "Gate: LightGBM", True),
+                ("Gate-CombRaw/raw-attr", "CombRaw", "LightGBM + raw kNN", True),
+                ("Gate-COAT", "COAT", "\\textbf{COAT (ours)}", True)]
+# Stage-2 ablations are reported in the text (macros nov*Attr*); add rows here to tabulate them,
+# e.g. ("Gate-COAT/deep-attr", "COAT, Stage 2 on embedding only").
+ABLATION_ROWS = []
+
+
+def warn(msg: str) -> None:
+    print(f"warning: {msg}")
 
 
 def pct(x, nd=1):
-    return f"{100 * x:.{nd}f}"
+    return "n/a" if x is None or not np.isfinite(x) else f"{100 * x:.{nd}f}"
 
 
-def load(raw, stem):
-    return pd.concat([pd.read_csv(f) for f in sorted(glob.glob(os.path.join(raw, f"{stem}_seed*.csv")))],
-                     ignore_index=True)
+def num(x, nd=3):
+    return "n/a" if x is None or not np.isfinite(x) else f"{x:.{nd}f}"
 
 
-GATE_SCORES = ["Sup", "AE", "kNN", "Comb"]  # Isolation Forest is reported separately
+def thousands(n) -> str:
+    return f"{int(n):,}"
 
 
-def floor_pct(x, nd=1):
-    """Percentage floored (not rounded) to nd decimals, for 'at least' statements."""
-    return f"{np.floor(100 * 10 ** nd * x) / 10 ** nd:.{nd}f}"
+def tex_escape(s: str) -> str:
+    return s.replace("_", "\\_").replace("%", "\\%").replace("&", "\\&")
 
 
-def ceil_pct(x, nd=1):
-    """Percentage rounded up, for 'at most' statements."""
-    return f"{np.ceil(100 * 10 ** nd * x - 1e-9) / 10 ** nd:.{nd}f}"
+def pval(p: float) -> str:
+    """p-value for running text."""
+    if p < 1e-4:
+        e = int(np.floor(np.log10(p)))
+        return f"$p<10^{{{e + 1}}}$"
+    return f"$p={p:.3f}$" if p < 0.01 else f"$p={p:.2f}$"
 
 
-def floor_num(x, nd=3):
-    return f"{np.floor(10 ** nd * x + 1e-12) / 10 ** nd:.{nd}f}"
+class Macros:
+    def __init__(self):
+        self.lines = []
+        self.names = set()
+
+    def add(self, name: str, value: str, note: str = "") -> None:
+        assert name.isalpha(), f"LaTeX macro names must be letters only: {name}"
+        assert name not in self.names, f"duplicate macro {name}"
+        self.names.add(name)
+        self.lines.append(f"\\newcommand{{\\{name}}}{{{value}}}" + (f" % {note}" if note else ""))
+
+    def write(self, path: str) -> None:
+        with open(path, "w") as fh:
+            fh.write("% Generated by scripts/export_latex.py. Do not edit by hand.\n")
+            fh.write("\n".join(self.lines) + "\n")
 
 
-def ceil_num(x, nd=3):
-    return f"{np.ceil(10 ** nd * x - 1e-12) / 10 ** nd:.{nd}f}"
+def load_ds(results: str, data: str, ds: str) -> dict:
+    t = os.path.join(results, ds, "tables")
+    d = {
+        "manifest": json.load(open(os.path.join(data, f"{ds}_manifest.json"))),
+        "auroc": pd.read_csv(os.path.join(t, "auroc_mean.csv"), index_col=0),
+        "auroc_std": pd.read_csv(os.path.join(t, "auroc_std.csv"), index_col=0),
+        "out": pd.read_csv(os.path.join(t, "outcomes_main.csv")),
+        "out_rng": pd.read_csv(os.path.join(t, "outcomes_main_range.csv"), header=[0, 1], index_col=[0, 1]),
+        "valid": pd.read_csv(os.path.join(t, "validity.csv")),
+        "fm": pd.read_csv(os.path.join(t, "fpr_matched.csv")),
+        "budgets": pd.read_csv(os.path.join(t, "budgets.csv")),
+        "meta": pd.read_csv(os.path.join(t, "meta.csv")),
+        "attr": pd.read_csv(os.path.join(t, "attr_auroc_mean.csv"), index_col=0)
+        if os.path.exists(os.path.join(t, "attr_auroc_mean.csv")) else None,
+        "probe": pd.read_csv(os.path.join(t, "feature_probe.csv"))
+        if os.path.exists(os.path.join(t, "feature_probe.csv")) else None,
+    }
+    lat = os.path.join(t, "latency.json")
+    d["latency"] = json.load(open(lat)) if os.path.exists(lat) else None
+    return d
 
 
-def key_stats(tables, raw):
-    """Headline numbers of one run, used to compare feature sets."""
-    out = {}
-    am = pd.read_csv(os.path.join(tables, "auroc_benign_mean.csv"), index_col=0)
-    out["aurMeanComb"] = f"{am.loc['Mean', 'Comb']:.3f}"
-    out["aurMeanSup"] = f"{am.loc['Mean', 'Sup']:.3f}"
-    out["aurMeanKnn"] = f"{am.loc['Mean', 'kNN']:.3f}"
-    out["aurFloodMinGate"] = f"{am.loc[FLOODS, GATE_SCORES].min().min():.3f}"
-    out["aurFloodMaxGate"] = f"{am.loc[FLOODS, GATE_SCORES].max().max():.3f}"
-    out["aurOprFloodMax"] = f"{am.loc[FLOODS, ['1-MSP', '-NegEnergy']].max().max():.3f}"
-    oc = pd.read_csv(os.path.join(tables, "outcomes_main.csv"), header=[0, 1], index_col=[0, 1])
-    comb = oc.xs("mean", axis=1, level=1).xs("Gate-Comb", level=0)
-    out["novFloodMinPct"] = pct(comb.loc[FLOODS, "zd_novel"].min(), 0)
-    out["novFloodMaxPct"] = pct(comb.loc[FLOODS, "zd_novel"].max(), 0)
-    out["silLowCombMinPct"] = pct(comb.loc[LOWRATE, "zd_silent"].min(), 0)
-    out["silLowCombMaxPct"] = pct(comb.loc[LOWRATE, "zd_silent"].max(), 0)
-    met = load(raw, "metrics")
-    runs = met[(met.system == "Gate-Comb") & (met.alpha == 0.01) & (met.beta == 0.05)
-               & met.heldout.isin(FLOODS)]
-    out["alertFloodMinPct"] = f"{np.floor(10000 * (1 - runs['zd_silent'].max())) / 100:.2f}"
-    meta = met[met.system == "_meta"]
-    out["csFOneMin"] = f"{meta['closedset_macroF1'].min():.2f}"
-    out["csFOneMax"] = f"{meta['closedset_macroF1'].max():.2f}"
-    return out
+def system_means(out: pd.DataFrame) -> pd.DataFrame:
+    """Mean over held-out families of the per-family means (each family weighs the same)."""
+    return out.groupby("system")[["benign_fpr", "known_false_novel", "zd_silent", "zd_misattr",
+                                  "zd_novel", "zd_alert", "known_attr_acc"]].mean()
 
 
-def main():
+def write_dataset_table(D: dict, path: str) -> None:
+    rows = []
+    for ds in DATASETS:
+        m = D[ds]["manifest"]
+        fams = {k: v for k, v in m["family_counts_final"].items() if k != "Benign"}
+        small = min(fams, key=fams.get)
+        rows.append(f"{DS_TEX[ds]} & {thousands(m['rows_raw'])} & {thousands(m['dedup']['duplicate_rows_dropped'])} "
+                    f"& {thousands(m['rows_final'])} & {m['n_features']} & {len(fams)} "
+                    f"& {tex_escape(small)} ({thousands(fams[small])}) \\\\")
+    body = "\n".join(rows)
+    with open(path, "w") as fh:
+        fh.write("% Generated by scripts/export_latex.py\n"
+                 "\\begin{tabular}{@{}lrrrrrl@{}}\n\\toprule\n"
+                 "Data set & Raw rows & Copies & Study & Feat. & Fam. & Smallest family \\\\\n"
+                 "\\midrule\n" + body + "\n\\bottomrule\n\\end{tabular}\n")
+
+
+def write_results_table(D: dict, stats: dict, path: str) -> None:
+    """One table: AUROC of each system's score and its outcomes at the main operating point."""
+    S = {ds: system_means(D[ds]["out"]) for ds in DATASETS}
+    A = {ds: D[ds]["auroc"].loc["Mean"] for ds in DATASETS}
+    ranks = stats.get("mean_rank", {})
+    scored = [sc for _, sc, _, _ in OUTCOME_ROWS if sc]
+    best_auc = {ds: max(A[ds].get(sc, -1) for sc in scored) for ds in DATASETS}
+    best_rank = min(ranks.get(sc, 99) for sc in scored)
+    best_sil = {ds: S[ds].loc[[s_ for s_, _, _, c in OUTCOME_ROWS if c and s_ in S[ds].index],
+                              "zd_silent"].min() for ds in DATASETS}
+
+    def bold(txt, cond):
+        return f"\\textbf{{{txt}}}" if cond else txt
+
+    def row(sys_name, score, label, calibrated):
+        cells = []
+        for ds in DATASETS:
+            v = A[ds].get(score, np.nan) if score else np.nan
+            cells.append(bold(num(v, 3), score is not None and np.isfinite(v) and np.isclose(v, best_auc[ds])))
+            if sys_name not in S[ds].index:
+                cells += ["n/a"] * 3
+                continue
+            r = S[ds].loc[sys_name]
+            cells += [pct(r.benign_fpr), bold(pct(r.zd_silent), calibrated and np.isclose(r.zd_silent, best_sil[ds])),
+                      pct(r.zd_novel)]
+        rk = ranks.get(score, np.nan) if score else np.nan
+        cells.append(bold(num(rk, 1), np.isfinite(rk) and np.isclose(rk, best_rank)))
+        return f"{label} & " + " & ".join(cells) + " \\\\"
+
+    lines = [row(*r) for r in OUTCOME_ROWS]
+    if ABLATION_ROWS:
+        lines.append("\\midrule")
+        lines += [row(sn, None, lab, False) for sn, lab in ABLATION_ROWS]
+    head = " & ".join(f"\\multicolumn{{4}}{{c}}{{{DS_TEX[ds]}}}" for ds in DATASETS)
+    rules = "".join(f"\\cmidrule(lr){{{2 + 4 * i}-{5 + 4 * i}}}" for i in range(3))
+    sub = " & ".join(["AUC & FA & Sil. & Nov."] * 3)
+    with open(path, "w") as fh:
+        fh.write("% Generated by scripts/export_latex.py\n"
+                 "\\begin{tabular}{@{}l" + "rrrr" * 3 + "r@{}}\n\\toprule\n"
+                 f" & {head} & \\\\\n{rules}\nSystem & {sub} & Rank \\\\\n\\midrule\n"
+                 + "\n".join(lines) + "\n\\bottomrule\n\\end{tabular}\n")
+
+
+def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tables", default="results/tables")
-    ap.add_argument("--raw", default="results/raw")
-    ap.add_argument("--latency", default="results/tables/latency.json")
-    ap.add_argument("--manifest", default="data/study_manifest.json")
+    ap.add_argument("--results", default="results")
+    ap.add_argument("--data", default="data")
     ap.add_argument("--out", default="paper_numbers")
-    ap.add_argument("--window-check", default="results/tables/window_check.json")
-    ap.add_argument("--compare-tables", default="results/tables_full")
-    ap.add_argument("--compare-raw", default="results/raw_full")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    T = args.tables
-    macros = {}
 
-    man = json.load(open(args.manifest))
-    met = load(args.raw, "metrics")
-    val = load(args.raw, "validity")
-    meta = met[met.system == "_meta"]
-    macros["nRaw"] = f"{man['raw_rows']:,}"
-    macros["nBenign"] = f"{man['study_label_counts']['BENIGN']:,}"
-    macros["nStudy"] = f"{man['study_rows']:,}"
-    macros["nCalBenign"] = f"{int(meta['n_cal_benign'].iloc[0]):,}"
-    macros["nRuns"] = str(len(meta))
-    macros["nSeeds"] = str(meta["seed"].nunique())
-    macros["csFOneMin"] = f"{meta['closedset_macroF1'].min():.2f}"
-    macros["csFOneMax"] = f"{meta['closedset_macroF1'].max():.2f}"
-    macros["dupMaxPct"] = ceil_pct(meta["unseen_dup_in_benign_fit"].max())
-    cfg_path = os.path.join(args.raw, "run_config.json")
-    if os.path.exists(cfg_path):
-        cfg = json.load(open(cfg_path))
-        macros["nFeat"] = str(cfg["n_features"])
-        macros["featureSet"] = cfg["feature_set"]
+    D = {ds: load_ds(args.results, args.data, ds) for ds in DATASETS}
+    stats = json.load(open(os.path.join(args.results, "summary", "stats.json")))
+    M = Macros()
 
-    # ---- validity ----
-    v = val[(val.gate == "Comb") & (val.alpha == 0.01)]["benign_test_fpr"]
-    macros["valCombPct"] = pct(v.mean(), 2)
-    macros["valCombMinPct"] = pct(v.min(), 2)
-    macros["valCombMaxPct"] = pct(v.max(), 2)
-    vg = val.groupby(["gate", "alpha"])["benign_test_fpr"].mean().reset_index()
-    vg["rel"] = vg["benign_test_fpr"] / vg["alpha"]
-    macros["valRelMax"] = f"{vg['rel'].max():.2f}"
-    macros["valRelMin"] = f"{vg['rel'].min():.2f}"
-    # binomial standard error of a single run's test false-alarm rate at alpha=0.01
-    n_test_b = int(val["n_benign_test"].iloc[0])
-    macros["nBenignTest"] = f"{n_test_b:,}"
+    # ---------------------------------------------------------------- data sets
+    n_runs = 0
+    for ds in DATASETS:
+        s, m = DS_MAC[ds], D[ds]["manifest"]
+        fams = {k: v for k, v in m["family_counts_final"].items() if k != "Benign"}
+        M.add(f"nRaw{s}", thousands(m["rows_raw"]))
+        M.add(f"nDup{s}", thousands(m["dedup"]["duplicate_rows_dropped"]))
+        M.add(f"pctDup{s}", pct(m["dedup"]["duplicate_rows_dropped"] / m["dedup"]["rows_before"], 0))
+        M.add(f"nStudy{s}", thousands(m["rows_final"]))
+        M.add(f"nFeat{s}", str(m["n_features"]))
+        M.add(f"nFam{s}", str(len(fams)))
+        M.add(f"nBenAtt{s}", thousands(m["dedup"]["vectors_labelled_both_benign_and_attack"]))
+        M.add(f"nMultiLab{s}", thousands(m["dedup"]["vectors_with_several_labels"]))
+        meta = D[ds]["meta"]
+        n_runs += len(meta)
+        M.add(f"nRuns{s}", str(len(meta)))
+        M.add(f"nCal{s}", thousands(meta["n_cal_benign"].iloc[0]))
+        M.add(f"csFOneMin{s}", num(meta["closedset_macroF1"].min(), 2))
+        M.add(f"csFOneMax{s}", num(meta["closedset_macroF1"].max(), 2))
+        M.add(f"csFOne{s}", num(meta["closedset_macroF1"].mean(), 2))
+        if "deep_macroF1" in meta:
+            M.add(f"deepFOne{s}", num(meta["deep_macroF1"].mean(), 2))
+            M.add(f"deepSec{s}", num(meta["deep_seconds"].mean(), 0))
+        pr = D[ds]["probe"]
+        if pr is not None:
+            kept = pr[~pr["excluded_as_artefact"]].sort_values("family_macro_f1", ascending=False)
+            M.add(f"probeFOne{s}", num(kept.iloc[0]["family_macro_f1"], 2))
+            M.add(f"probeFeat{s}", tex_escape(str(kept.iloc[0]["feature"])))
+            M.add(f"probeAuc{s}", num(kept["auroc_benign_vs_attack"].max(), 2))
+            if ds == "ciciot2023" and "IAT" in set(pr["feature"]):
+                M.add("probeIATFOne", num(pr.set_index("feature").loc["IAT", "family_macro_f1"], 2))
+                M.add("probeHdrFOne", num(pr.set_index("feature").loc["Header_Length", "family_macro_f1"], 2))
+        else:
+            warn(f"no feature probe for {ds}")
+    M.add("nRuns", str(n_runs))
+    M.add("nFamTotal", str(sum(len([k for k in D[ds]["manifest"]["family_counts_final"] if k != "Benign"])
+                               for ds in DATASETS)))
 
-    # ---- AUROC table ----
-    am = pd.read_csv(os.path.join(T, "auroc_benign_mean.csv"), index_col=0)
-    asd = pd.read_csv(os.path.join(T, "auroc_benign_std.csv"), index_col=0)
-    cols = [("1-MSP", "MSP"), ("-NegEnergy", "Energy"), ("Sup", "Sup."), ("IF", "IF"),
-            ("AE", "AE"), ("kNN", "$k$NN"), ("Comb", "COAT")]
-    lines = [r"\begin{table}[t]", r"\centering",
-             r"\caption{AUROC between benign test flows and flows of the unseen family (mean of "
-             + macros["nSeeds"] + r" seeds; the largest standard deviation in the table is "
-             + f"{asd[[c for c, _ in cols]].max().max():.3f}" + r")}",
-             r"\label{tab:auroc}", r"\setlength{\tabcolsep}{2.4pt}",
-             r"\begin{tabular}{@{}l" + "c" * len(cols) + r"@{}}", r"\toprule",
-             "Family & " + " & ".join(n for _, n in cols) + r" \\", r"\midrule"]
-    for fam in FAMS + ["Mean"]:
-        if fam == "Mean":
-            lines.append(r"\midrule")
-        vals = [am.loc[fam, c] for c, _ in cols]
-        best = max(round(x, 3) for x in vals)
-        cells = []
-        for x in vals:
-            s = f"{x:.3f}"
-            cells.append(r"\textbf{" + s + "}" if round(x, 3) == best else s)
-        lines.append(FAM_TEX.get(fam, fam) + " & " + " & ".join(cells) + r" \\")
-    lines += [r"\bottomrule", r"\end{tabular}", r"\end{table}"]
-    open(os.path.join(args.out, "tab_auroc.tex"), "w").write("\n".join(lines) + "\n")
-    for c, n in cols:
-        macros["aurMean" + {"1-MSP": "Msp", "-NegEnergy": "Energy", "Sup": "Sup", "IF": "If",
-                            "AE": "Ae", "kNN": "Knn", "Comb": "Comb"}[c]] = f"{am.loc['Mean', c]:.3f}"
-    macros["aurOprFloodMax"] = ceil_num(am.loc[FLOODS, ['1-MSP', '-NegEnergy']].max().max())
-    low = am.loc[LOWRATE]
-    assert low["Sup"].idxmin() == "Recon" and set(low["Sup"].nlargest(2).index) == {"Spoofing", "Web"}, \
-        "supervised score is no longer weakest on Recon and strongest on Spoofing and Web: edit the text"
-    assert low["kNN"].idxmax() == "Recon" and set(low["kNN"].nsmallest(2).index) == {"Spoofing", "Web"}, \
-        "kNN score no longer shows the opposite pattern: edit the text"
-    macros["aurCombLowMin"] = f"{am.loc[LOWRATE, 'Comb'].min():.3f}"
-    macros["aurCombLowMax"] = f"{am.loc[LOWRATE, 'Comb'].max():.3f}"
-    # per-seed check: is COAT's mean AUROC (over families) the highest in every seed?
-    aur = load(args.raw, "auroc")
-    per_seed = aur.groupby(["seed", "score"])["auroc_benign_vs_unseen"].mean().unstack()
-    gate_cols = ["Sup", "IF", "AE", "kNN", "Comb", "1-MSP", "-NegEnergy"]
-    macros["aurCombBestSeeds"] = str(int((per_seed[gate_cols].idxmax(axis=1) == "Comb").sum()))
-    # per run (seed x held-out family): how often COAT matches or beats each single score
-    per_run = aur.pivot_table(index=["seed", "heldout"], columns="score",
-                              values="auroc_benign_vs_unseen")
-    best_single = per_run[["Sup", "kNN"]].max(axis=1)
-    macros["combGeSupRuns"] = str(int((per_run["Comb"] >= per_run["Sup"] - 1e-12).sum()))
-    macros["combGeKnnRuns"] = str(int((per_run["Comb"] >= per_run["kNN"] - 1e-12).sum()))
-    macros["combGapBestMax"] = ceil_num((best_single - per_run['Comb']).max())
-    macros["nRunsAuroc"] = str(len(per_run))
-    ak = pd.read_csv(os.path.join(T, "auroc_known_mean.csv"), index_col=0)
-    macros["aurKnownOprFloodMax"] = f"{ak.loc[FLOODS, ['1-MSP', '-NegEnergy']].max().max():.3f}"
+    # ---------------------------------------------------------------- AUROC + statistics
+    for ds in DATASETS:
+        s = DS_MAC[ds]
+        a = D[ds]["auroc"].loc["Mean"]
+        for sc, mac in (("COAT", "Coat"), ("Sup", "Sup"), ("DkNN", "Dknn"), ("kNN", "Knn"),
+                        ("CombRaw", "CombRaw"), ("DMaha", "Dmaha"), ("D-MSP", "Dmsp"), ("1-MSP", "Msp")):
+            if sc in a:
+                M.add(f"aur{mac}{s}", num(a[sc], 3))
+        if D[ds]["attr"] is not None:
+            at = D[ds]["attr"].loc["Mean"]
+            for sc, mac in (("Attr-fused", "Fused"), ("Attr-deep", "Deep"), ("Attr-raw", "Raw"), ("Attr-sm", "Sm")):
+                if sc in at:
+                    M.add(f"attrAur{mac}{s}", num(at[sc], 3))
+    M.add("nBlocks", str(stats["n_blocks"]))
+    M.add("nScores", str(len(stats["scores"])))
+    M.add("friedmanChi", f"{stats['friedman_chi2']:.1f}")
+    M.add("friedmanP", pval(stats["friedman_p"]))
+    ranks = stats["mean_rank"]
+    order = sorted(ranks, key=ranks.get)
+    M.add("rankCoat", num(ranks["COAT"], 2))
+    second = order[1] if order[0] == "COAT" else order[0]
+    M.add("rankSecondVal", num(ranks[second], 2))
+    M.add("rankCoatPos", str(order.index("COAT") + 1))
+    wil = stats["wilcoxon_coat_vs"]
+    for sc, mac in (("Sup", "Sup"), ("DkNN", "Dknn"), ("CombRaw", "CombRaw"), ("kNN", "Knn"), ("DMaha", "Dmaha")):
+        if sc in wil:
+            M.add(f"wilP{mac}", pval(wil[sc]["p_holm"]))
+            M.add(f"wilWin{mac}", str(wil[sc]["coat_better"]))
+            M.add(f"wilLoss{mac}", str(wil[sc]["coat_worse"]))
+    M.add("wilMaxP", pval(max(v["p_holm"] for v in wil.values())))
+    M.add("wilAllSig", "yes" if all(v["p_holm"] < 0.05 for v in wil.values()) else "no")
 
-    # ---- outcome table ----
-    oc = pd.read_csv(os.path.join(T, "outcomes_main.csv"), header=[0, 1], index_col=[0, 1])
-    mean = oc.xs("mean", axis=1, level=1)
-    systems = [("ClosedSet", "Closed-set"), ("Energy-OSR", "Energy OSR"),
-               ("Gate-Sup", "Supervised gate"), ("Gate-Comb", "COAT")]
-    lines = [r"\begin{table*}[t]", r"\centering",
-             r"\caption{Outcomes for flows of the unseen family, in \% of flows (mean of " + macros["nSeeds"]
-             + r" seeds): S silent miss, M alert with the wrong family, N novelty flag. The gated "
-             r"systems run at $\alpha=0.01$ and $\beta=0.05$; the closed-set and energy baselines "
-             r"cannot set their false-alarm rate}",
-             r"\label{tab:outcomes}", r"\setlength{\tabcolsep}{4.2pt}",
-             r"\begin{tabular}{@{}l" + "rrr" * len(systems) + r"@{}}", r"\toprule",
-             " & " + " & ".join(r"\multicolumn{3}{c}{" + n + "}" for _, n in systems) + r" \\",
-             "".join(rf"\cmidrule(lr){{{2 + 3 * i}-{4 + 3 * i}}}" for i in range(len(systems))),
-             "Unseen family & " + " & ".join(["S", "M", "N"] * len(systems)) + r" \\", r"\midrule"]
-    for fam in FAMS:
-        cells = []
-        for s, _ in systems:
-            r = mean.loc[(s, fam)]
-            cells += [pct(r["zd_silent"]), pct(r["zd_misattr"]), pct(r["zd_novel"])]
-        lines.append(FAM_TEX[fam] + " & " + " & ".join(cells) + r" \\")
-    lines.append(r"\midrule")
-    row_fpr, row_kn = [], []
-    for s, _ in systems:
-        d = mean.xs(s, level=0)
-        row_fpr.append(r"\multicolumn{3}{c}{" + pct(d["benign_fpr"].mean()) + "}")
-        row_kn.append(r"\multicolumn{3}{c}{" + pct(d["known_false_novel"].mean()) + "}")
-    lines.append("Benign flows alerted & " + " & ".join(row_fpr) + r" \\")
-    lines.append("Known attacks called novel & " + " & ".join(row_kn) + r" \\")
-    lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}"]
-    open(os.path.join(args.out, "tab_outcomes.tex"), "w").write("\n".join(lines) + "\n")
+    ot = stats.get("outcome_tests", {})
+    for metric, tag in (("zd_silent", "Sil"), ("zd_novel", "Nov")):
+        for sysn, mac in (("Gate-Sup", "Sup"), ("Gate-DkNN", "Dknn"), ("Gate-CombRaw", "CombRaw"),
+                          ("Gate-kNN", "Knn"), ("Gate-COAT/deep-attr", "DeepAttr"),
+                          ("Gate-COAT/raw-attr", "RawAttr"), ("Gate-COAT/sm-attr", "SmAttr")):
+            r = ot.get(metric, {}).get(sysn)
+            if r is None:
+                continue
+            M.add(f"ot{tag}P{mac}", pval(r["p_holm"]))
+            M.add(f"ot{tag}Lower{mac}", str(r["coat_lower"]))
+            M.add(f"ot{tag}Higher{mac}", str(r["coat_higher"]))
+            M.add(f"ot{tag}N{mac}", str(r["n"]))
 
-    comb = mean.xs("Gate-Comb", level=0)
-    macros["novFloodMinPct"] = pct(comb.loc[FLOODS, "zd_novel"].min(), 0)
-    macros["novFloodMaxPct"] = pct(comb.loc[FLOODS, "zd_novel"].max(), 0)
-    macros["silFloodCombMaxPct"] = pct(comb.loc[FLOODS, "zd_silent"].max())
-    macros["silCombDDoSPct"] = pct(comb.loc["DDoS", "zd_silent"])
-    macros["silSupDDoSPct"] = pct(mean.xs("Gate-Sup", level=0).loc["DDoS", "zd_silent"])
-    macros["alertFloodMeanMinPct"] = f"{np.floor(1000 * (1 - comb.loc[FLOODS, 'zd_silent'].max())) / 10:.1f}"
-    opr = pd.concat([mean.xs("MSP-OSR", level=0).loc[FLOODS, "zd_novel"],
-                     mean.xs("Energy-OSR", level=0).loc[FLOODS, "zd_novel"]])
-    macros["oprNovFloodMaxPct"] = ceil_pct(opr.max())
-    macros["kfnCombMaxPct"] = ceil_pct(comb["known_false_novel"].max())
-    macros["kfnCombMeanPct"] = pct(comb["known_false_novel"].mean())
-    macros["silLowCombMinPct"] = pct(comb.loc[LOWRATE, "zd_silent"].min(), 0)
-    macros["silLowCombMaxPct"] = pct(comb.loc[LOWRATE, "zd_silent"].max(), 0)
-    gates = ["Gate-Sup", "Gate-IF", "Gate-AE", "Gate-kNN", "Gate-Comb"]
-    sil_low = pd.concat([mean.xs(g, level=0).loc[LOWRATE, "zd_silent"] for g in gates])
-    macros["silLowAllGatesMinPct"] = f"{np.floor(1000 * sil_low.min()) / 10:.1f}"  # floored
-    cs = mean.xs("ClosedSet", level=0)
-    macros["csAlertFloodMinPct"] = f"{np.floor(1000 * (1 - cs.loc[FLOODS, 'zd_silent'].max())) / 10:.1f}"
-    # orderings stated in words in the paper (Section 5.3): fail loudly if they change
-    sup = mean.xs("Gate-Sup", level=0)
-    assert all(comb.loc[f, "zd_silent"] < sup.loc[f, "zd_silent"] for f in ["Recon", "BruteForce"]), \
-        "COAT no longer misses fewer Recon and brute-force flows than the supervised gate: edit the text"
-    assert all(0 <= comb.loc[f, "zd_silent"] - sup.loc[f, "zd_silent"] < 0.03 for f in ["Spoofing", "Web"]), \
-        "COAT no longer misses slightly more Spoofing and Web flows than the supervised gate: edit the text"
-    macros["csFprMeanPct"] = pct(cs["benign_fpr"].mean())
-    macros["csFprMinPct"] = pct(cs["benign_fpr"].min())
-    macros["csFprMaxPct"] = pct(cs["benign_fpr"].max())
-    macros["csSilLowMinPct"] = pct(cs.loc[LOWRATE, "zd_silent"].min(), 0)
-    macros["csSilLowMaxPct"] = pct(cs.loc[LOWRATE, "zd_silent"].max(), 0)
-    csu = mean.xs("ClosedSet-unweighted", level=0) if "ClosedSet-unweighted" in mean.index.get_level_values(0) else None
-    if csu is not None:
-        macros["csuFprMeanPct"] = pct(csu["benign_fpr"].mean())
-        macros["csuSilLowMinPct"] = pct(csu.loc[LOWRATE, "zd_silent"].min(), 0)
-        macros["csuSilLowMaxPct"] = pct(csu.loc[LOWRATE, "zd_silent"].max(), 0)
-    en = mean.xs("Energy-OSR", level=0)
-    macros["enFprMeanPct"] = pct(en["benign_fpr"].mean())
-    macros["combKnownAlertPct"] = pct(comb["known_alert"].mean())
-    macros["csKnownAlertPct"] = pct(cs["known_alert"].mean())
-    macros["knnKnownAlertPct"] = pct(mean.xs("Gate-kNN", level=0)["known_alert"].mean())
-    macros["supKnownAlertPct"] = pct(mean.xs("Gate-Sup", level=0)["known_alert"].mean())
-    sm = mean.xs("Gate-Comb/softmax-attr", level=0)
-    macros["smattrNovFloodMaxPct"] = pct(sm.loc[FLOODS, "zd_novel"].max())
-    for fam in FAMS:
-        macros["novComb" + fam] = pct(comb.loc[fam, "zd_novel"], 0)
-    for fam in FLOODS:
-        macros["novSm" + fam] = pct(sm.loc[fam, "zd_novel"], 0)
+    # ---------------------------------------------------------------- outcomes and validity
+    for ds in DATASETS:
+        s = DS_MAC[ds]
+        S = system_means(D[ds]["out"])
+        for sysn, mac in (("Gate-COAT", "Coat"), ("Gate-Sup", "Sup"), ("Gate-DkNN", "Dknn"),
+                          ("Gate-CombRaw", "CombRaw"), ("Gate-kNN", "Knn"), ("Gate-AE", "Ae"),
+                          ("Gate-IF", "If"), ("Gate-DMaha", "Dmaha"),
+                          ("Gate-CombRaw/raw-attr", "Prev"), ("Gate-COAT/deep-attr", "DeepAttr"),
+                          ("Gate-COAT/raw-attr", "RawAttr"), ("Gate-COAT/sm-attr", "SmAttr"),
+                          ("ClosedSet", "Cs"), ("MSP-OSR", "Msp"), ("Energy-OSR", "Energy"),
+                          ("DeepMSP-OSR", "Dmsp")):
+            if sysn not in S.index:
+                continue
+            r = S.loc[sysn]
+            M.add(f"fa{mac}{s}", pct(r.benign_fpr))
+            M.add(f"sil{mac}{s}", pct(r.zd_silent))
+            M.add(f"nov{mac}{s}", pct(r.zd_novel))
+            M.add(f"wrong{mac}{s}", pct(r.zd_misattr))
+            M.add(f"fnov{mac}{s}", pct(r.known_false_novel))
+            M.add(f"alert{mac}{s}", pct(r.zd_alert))
+        rng = D[ds]["out_rng"]
+        coat_max_fa = rng.loc["Gate-COAT"][("benign_fpr", "max")].max()
+        M.add(f"faCoatMax{s}", pct(coat_max_fa, 2))
+        # hardest and easiest unseen families for COAT
+        o = D[ds]["out"].set_index(["system", "heldout"]).loc["Gate-COAT"]
+        hard = o["zd_alert"].idxmin()
+        M.add(f"hardFam{s}", tex_escape(hard))
+        M.add(f"hardAlert{s}", pct(o.loc[hard, "zd_alert"]))
+        easy = o["zd_novel"].idxmax()
+        M.add(f"novTopFam{s}", tex_escape(easy))
+        M.add(f"novTop{s}", pct(o.loc[easy, "zd_novel"]))
+        # equal false-alarm comparison with the closed-set model
+        fm = D[ds]["fm"]
+        fmc = fm[fm.gate == "COAT"]
+        if len(fmc):
+            M.add(f"fmCsFa{s}", pct(fmc["cs_fpr"].mean()))
+            M.add(f"fmCsAlert{s}", pct(fmc["cs_alert"].mean()))
+            M.add(f"fmCoatAlert{s}", pct(fmc["gate_alert"].mean()))
+        b = D[ds]["budgets"]
+        for g, mac in (("COAT", "Coat"), ("Sup", "Sup"), ("DkNN", "Dknn"), ("CombRaw", "CombRaw")):
+            bb = b[(b.gate == g) & np.isclose(b.budget, 0.01)]
+            if len(bb):
+                M.add(f"budOne{mac}{s}", pct(bb["alert"].mean()))
 
-    # ---- per-label view of unseen floods (COAT at the main operating point) ----
-    pl = pd.read_csv(os.path.join(T, "perlabel_main.csv"))
-    plc = pl[pl.system == "Gate-Comb"].set_index("label")
-    # SYN, TCP and UDP floods exist in both DDoS and DoS
-    twins = ["DDOS-SYN_FLOOD", "DDOS-SYNONYMOUSIP_FLOOD", "DDOS-TCP_FLOOD", "DDOS-UDP_FLOOD",
-             "DOS-SYN_FLOOD", "DOS-TCP_FLOOD", "DOS-UDP_FLOOD"]
-    # flood types with no counterpart in any other family
-    no_twin = ["DDOS-ICMP_FLOOD", "DDOS-ICMP_FRAGMENTATION", "DDOS-RSTFINFLOOD",
-               "MIRAI-GREETH_FLOOD", "MIRAI-GREIP_FLOOD"]
-    # flood types that end up mostly under a wrong family once the window columns are gone
-    other = ["DDOS-ACK_FRAGMENTATION", "DDOS-UDP_FRAGMENTATION", "DDOS-HTTP_FLOOD", "DOS-HTTP_FLOOD",
-             "DDOS-SLOWLORIS", "MIRAI-UDPPLAIN"]
-    macros["misOtherMinPct"] = pct(plc.loc[other, "misattr"].min(), 0)
-    macros["misOtherMaxPct"] = pct(plc.loc[other, "misattr"].max(), 0)
-    macros["silSlowlorisPct"] = pct(plc.loc["DDOS-SLOWLORIS", "silent"], 0)
-    artefact_types = ["DDOS-ACK_FRAGMENTATION", "DDOS-UDP_FRAGMENTATION", "DDOS-PSHACK_FLOOD",
-                      "DDOS-SLOWLORIS"]
-    macros["novArtTypesMaxPct"] = ceil_pct(plc.loc[artefact_types, "novel"].max(), 0)
-    full_pl = os.path.join(args.compare_tables, "perlabel_main.csv")
-    if os.path.exists(full_pl):
-        fpl = pd.read_csv(full_pl)
-        fplc = fpl[fpl.system == "Gate-Comb"].set_index("label")
-        macros["fullNovArtTypesMinPct"] = floor_pct(fplc.loc[artefact_types, "novel"].min(), 1)
-        macros["fullSilSlowlorisPct"] = pct(fplc.loc["DDOS-SLOWLORIS", "silent"], 0)
-        assert fplc.loc["DDOS-SLOWLORIS", "silent"] == 0.0, "Slowloris flows were missed with all features: edit the text"
-    # seed-0 attribution: which family the alerts name
-    attr_path = os.path.join(T, "unseen_attribution.csv")
-    if os.path.exists(attr_path):
-        at = pd.read_csv(attr_path).pivot_table(index=["heldout", "label"], columns="assigned",
-                                                values="share").fillna(0.0)
-        fams_at = [c for c in at.columns if not c.startswith("(")]
-        to_twin = [(("DDoS", t), "DoS") for t in twins if t.startswith("DDOS")] + \
-                  [(("DoS", t), "DDoS") for t in twins if t.startswith("DOS")]
-        macros["twinToTwinMinPct"] = floor_pct(min(at.loc[k, f] for k, f in to_twin), 0)
-        held_of = {t: ("DoS" if t.startswith("DOS") else "Mirai" if t.startswith("MIRAI") else "DDoS")
-                   for t in other}
-        low_share = []
-        for t in other:
-            row = at.loc[(held_of[t], t), fams_at]
-            low_share.append(row[[f for f in LOWRATE if f in row.index]].sum() / row.sum())
-        macros["lowDestMinPct"] = floor_pct(min(low_share), 0)
-    macros["misTwinMinPct"] = floor_pct(plc.loc[twins, "misattr"].min(), 0)
-    rc = plc[plc.heldout == "Recon"]
-    assert rc["silent"].idxmin() == "RECON-HOSTDISCOVERY" and rc["silent"].idxmax() == "VULNERABILITYSCAN", \
-        "host discovery / vulnerability scan are no longer the easiest / hardest Recon types: edit the text"
-    macros["silHostDiscPct"] = pct(rc.loc["RECON-HOSTDISCOVERY", "silent"], 0)
-    macros["silVulnScanPct"] = pct(rc.loc["VULNERABILITYSCAN", "silent"], 0)
-    # smallest per-run alert rate of COAT on unseen flood flows (floored, not rounded)
-    runs = met[(met.system == "Gate-Comb") & (met.alpha == 0.01) & (met.beta == 0.05)
-               & met.heldout.isin(FLOODS)]
-    macros["alertFloodMinPct"] = f"{np.floor(10000 * (1 - runs['zd_silent'].max())) / 100:.2f}"
-    assert macros.get("aurCombBestSeeds") == macros["nSeeds"], "COAT is not best in every seed: edit the text"
-    macros["novNoTwinMinPct"] = floor_pct(plc.loc[no_twin, "novel"].min(), 1)
+    # threshold (softmax / energy) baselines: worst false-alarm and false-novel rates
+    osr = ["MSP-OSR", "Energy-OSR", "DeepMSP-OSR", "DeepEnergy-OSR"]
+    fa_max, fn_max, fn_min = 0.0, 0.0, 1.0
+    for ds in DATASETS:
+        S = system_means(D[ds]["out"])
+        S = S.loc[[s for s in osr if s in S.index]]
+        fa_max = max(fa_max, S["benign_fpr"].max())
+        fn_max = max(fn_max, S["known_false_novel"].max())
+        fn_min = min(fn_min, S["known_false_novel"].min())
+    more, total = 0, 0
+    for ds in DATASETS:
+        S = system_means(D[ds]["out"])
+        for o in osr:
+            if o in S.index:
+                total += 1
+                more += int(S.loc[o, "zd_novel"] > S.loc["Gate-COAT", "zd_novel"])
+    M.add("osrNovMore", str(more))
+    M.add("osrNovTotal", str(total))
+    M.add("faOsrMaxAll", pct(fa_max))
+    M.add("fnovOsrMaxAll", pct(fn_max))
+    M.add("fnovOsrMinAll", pct(fn_min))
+    # best alert share of any calibrated gate on each data set's hardest family (for COAT)
+    for ds in DATASETS:
+        o = D[ds]["out"]
+        coat = o[o.system == "Gate-COAT"].set_index("heldout")
+        hard = coat["zd_alert"].idxmin()
+        gates = o[o.system.str.startswith("Gate-") & (o.heldout == hard)]
+        M.add(f"hardBestGate{DS_MAC[ds]}", pct(gates["zd_alert"].max()))
 
-    # ---- matched false-alarm comparison with the closed-set model ----
-    fm = pd.read_csv(os.path.join(T, "fpr_matched.csv"))
-    f = fm[fm.gate == "Comb"].set_index("heldout")
-    wins = int(((f["gate_zd_alert"] - f["cs_zd_alert"]) >= -1e-9).sum())
-    macros["fmWins"] = str(wins)
-    for fam in LOWRATE:
-        macros["fmComb" + fam] = pct(f.loc[fam, "gate_zd_alert"], 0)
-        macros["fmCs" + fam] = pct(f.loc[fam, "cs_zd_alert"], 0)
+    # Stage 2: largest shortfall of the joined view against the better single view (points)
+    gap = 0.0
+    for ds in DATASETS:
+        S = system_means(D[ds]["out"])
+        best_single = max(S.loc["Gate-COAT/deep-attr", "zd_novel"], S.loc["Gate-COAT/raw-attr", "zd_novel"])
+        gap = max(gap, best_single - S.loc["Gate-COAT", "zd_novel"])
+    M.add("stageTwoGap", f"{100 * gap:.1f}")
 
-    # ---- alert rate at fixed budgets (low-rate families) ----
-    ab = pd.read_csv(os.path.join(T, "alert_at_budget.csv"))
-    for bud, tag in ((0.002, "Pt"), (0.01, "One"), (0.05, "Five"), (0.10, "Ten")):
-        t = ab[(ab.budget == bud) & ab.heldout.isin(LOWRATE)].groupby("gate")["mean"].mean()
-        macros["bud" + tag + "Comb"] = pct(t["Comb"], 0)
-        others = t.drop("Comb")
-        macros["bud" + tag + "BestOther"] = pct(others.max(), 0)
-        macros["bud" + tag + "BestOtherName"] = {"Sup": "the supervised score", "kNN": "the $k$NN score",
-                                                 "AE": "the autoencoder", "IF": "Isolation Forest"}[others.idxmax()]
+    # validity of the false-alarm bound over every gate, data set and target level
+    worst, worst_lab = 0.0, ""
+    for ds in DATASETS:
+        v = D[ds]["valid"]
+        v = v[v.alpha >= 0.005]                  # below 0.5% the test sets hold few false alarms
+        i = v["mean_over_alpha"].idxmax()
+        if v.loc[i, "mean_over_alpha"] > worst:
+            worst, worst_lab = v.loc[i, "mean_over_alpha"], f"{v.loc[i, 'gate']} at {v.loc[i, 'alpha']}"
+        vc = D[ds]["valid"]
+        vc = vc[(vc.gate == "COAT") & np.isclose(vc.alpha, 0.01)]
+        M.add(f"valCoat{DS_MAC[ds]}", pct(vc["mean"].iloc[0], 2))
+    M.add("valWorstRatio", num(worst, 2), worst_lab)
 
-    macros["aurFloodMinGate"] = f"{am.loc[FLOODS, GATE_SCORES].min().min():.3f}"
-    macros["aurFloodMaxGate"] = f"{am.loc[FLOODS, GATE_SCORES].max().max():.3f}"
-    macros["aurFloodIf"] = f"{am.loc[FLOODS, 'IF'].min():.3f}"
-    macros["aurFloodAllMin"] = floor_num(am.loc[FLOODS, GATE_SCORES + ['IF']].min().min())
+    # ---------------------------------------------------------------- CICIoT2023 window columns
+    wc = os.path.join(args.results, "ciciot2023", "tables", "window_check.json")
+    if os.path.exists(wc):
+        w = json.load(open(wc))
+        M.add("winFloodMinPct", pct(w["min_share_number_100_floods"], 1))
+        M.add("winOtherMax", f"{w['max_number_other_families']:.0f}")
+    else:
+        warn("no window check")
+    full = os.path.join(args.results, "ciciot2023", "tables_full", "outcomes_main.csv")
+    if os.path.exists(full):
+        of = pd.read_csv(full)
+        oi = D["ciciot2023"]["out"]
+        sel = "Gate-CombRaw"
+        fl_full = of[(of.system == sel) & of.heldout.isin(FLOODS_CIC)]["zd_novel"].mean()
+        fl_inv = oi[(oi.system == "Gate-CombRaw/raw-attr") & oi.heldout.isin(FLOODS_CIC)]["zd_novel"].mean()
+        M.add("winNovFull", pct(fl_full))
+        M.add("winNovInv", pct(fl_inv))
+        af = pd.read_csv(os.path.join(args.results, "ciciot2023", "tables_full", "auroc_mean.csv"), index_col=0)
+        M.add("winAurSupFull", num(af.loc[FLOODS_CIC, "Sup"].mean(), 3))
+        M.add("winAurSupInv", num(D["ciciot2023"]["auroc"].loc[FLOODS_CIC, "Sup"].mean(), 3))
+    else:
+        warn("no all-feature CICIoT2023 run (results/ciciot2023/tables_full)")
 
-    # ---- window-scaled features (check and comparison run) ----
-    if os.path.exists(args.window_check):
-        wc = json.load(open(args.window_check))
-        assert wc["identities_hold"], "window identities do not hold: edit the text"
-        macros["winFloodMinPct"] = floor_pct(wc["min_share_number_100_floods"])
-        macros["winOtherMax"] = f"{wc['max_number_other_families']:.0f}"
-        macros["nWinCols"] = str(len(wc["window_scaled_cols"]))
-    if os.path.exists(os.path.join(args.compare_tables, "auroc_benign_mean.csv")):
-        for k, v in key_stats(args.compare_tables, args.compare_raw).items():
-            macros["full" + k[0].upper() + k[1:]] = v
-        cfg_full = os.path.join(args.compare_raw, "run_config.json")
-        if os.path.exists(cfg_full):
-            macros["nFeatFull"] = str(json.load(open(cfg_full))["n_features"])
+    # ---------------------------------------------------------------- k sensitivity
+    spread_coat, spread_dk = 0.0, 0.0
+    for ds in DATASETS:
+        p = os.path.join(args.results, ds, "tables", "sensitivity_k.csv")
+        if not os.path.exists(p):
+            warn(f"no k sensitivity for {ds}")
+            continue
+        sk = pd.read_csv(p, header=[0, 1], index_col=0)
+        coat, dk = sk[("auroc_coat", "mean")], sk[("auroc_dknn", "mean")]
+        s = DS_MAC[ds]
+        M.add(f"sensCoatMin{s}", num(coat.min(), 3))
+        M.add(f"sensCoatMax{s}", num(coat.max(), 3))
+        M.add(f"sensDkMin{s}", num(dk.min(), 3))
+        M.add(f"sensDkMax{s}", num(dk.max(), 3))
+        spread_coat = max(spread_coat, coat.max() - coat.min())
+        spread_dk = max(spread_dk, dk.max() - dk.min())
+    M.add("sensCoatSpread", num(spread_coat, 3))
+    M.add("sensDkSpread", num(spread_dk, 3))
 
-    # ---- latency ----
-    if os.path.exists(args.latency):
-        lat = json.load(open(args.latency))
-        macros["latUs"] = f"{lat['microseconds_per_flow_median']['total']:.0f}"
-        macros["latFlowsPerSec"] = f"{lat['flows_per_second']:,.0f}"
-        macros["latRefMB"] = f"{lat['reference_memory_MB']:.0f}"
-        macros["latThreads"] = str(lat["threads"])
+    # ---------------------------------------------------------------- latency
+    for ds in DATASETS:
+        lat = D[ds]["latency"]
+        if lat is None:
+            warn(f"no latency for {ds}")
+            continue
+        s = DS_MAC[ds]
+        us = lat["microseconds_per_flow_median"]
+        M.add(f"latUs{s}", f"{us['total']:.0f}")
+        # a flow that raises no alert skips Stage 2 (the per-family searches)
+        M.add(f"latStageOneUs{s}", f"{us['lightgbm'] + us['encoder'] + us['benign_knn'] + us['pvalues']:.0f}")
+        M.add(f"latFps{s}", thousands(lat["flows_per_second"]))
+        M.add(f"latMB{s}", f"{lat['reference_memory_MB']:.0f}")
+        M.add(f"encParams{s}", thousands(lat["encoder_parameters"]))
 
-    with open(os.path.join(args.out, "numbers.tex"), "w") as fh:
-        fh.write("% Generated by scripts/export_latex.py from the experiment outputs. Do not edit by hand.\n")
-        for k, v in macros.items():
-            fh.write(f"\\newcommand{{\\{k}}}{{{v}}}\n")
-    json.dump(macros, open(os.path.join(args.out, "numbers.json"), "w"), indent=2)
-    print(json.dumps(macros, indent=2))
+    M.write(os.path.join(args.out, "numbers.tex"))
+    write_dataset_table(D, os.path.join(args.out, "tab_datasets.tex"))
+    write_results_table(D, stats, os.path.join(args.out, "tab_results.tex"))
+    print(f"wrote {len(M.names)} macros and 2 tables to {args.out}")
 
 
 if __name__ == "__main__":

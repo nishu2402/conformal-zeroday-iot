@@ -1,0 +1,28 @@
+{
+  "rows": 260233,
+  "window_scaled_cols": [
+    "Number",
+    "Tot sum",
+    "ack_count",
+    "syn_count",
+    "fin_count",
+    "rst_count"
+  ],
+  "share_number_100_by_flood_family": {
+    "DDoS": 0.9964062149044425,
+    "DoS": 0.9986518469696516,
+    "Mirai": 0.9938333333333333
+  },
+  "min_share_number_100_floods": 0.9938333333333333,
+  "max_number_other_families": 10.0,
+  "share_number_10_other_families": 0.9995235826584088,
+  "min_number_floods": 2.0,
+  "tot_sum_eq_avg_times_number_max_rel_err": 5.718918364956664e-08,
+  "count_eq_flag_times_number_max_abs_err": {
+    "ack_count": 2.86102294921875e-06,
+    "syn_count": 2.86102294921875e-06,
+    "fin_count": 2.86102294921875e-06,
+    "rst_count": 2.86102294921875e-06
+  },
+  "identities_hold": true
+}

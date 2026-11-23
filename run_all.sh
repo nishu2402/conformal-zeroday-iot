@@ -1,29 +1,40 @@
 #!/usr/bin/env bash
 # Reproduce every number, table and figure in the paper.
-# Usage: bash run_all.sh /path/to/CICIoT2023/MERGED_CSV
-# Takes about 70 minutes on a 2-core laptop CPU (two full runs of 35 experiments each).
+#
+# Usage:
+#   bash run_all.sh /path/to/CICIoT2023/MERGED_CSV \
+#                   /path/to/TON_IoT/Train_Test_Network.csv \
+#                   /path/to/UNSW-NB15/UNSW_NB15_training-set.csv
+#
+# Takes about 3 hours on a 2-core laptop CPU (125 leave-one-family-out runs with the
+# deep encoder, plus 35 runs of CICIoT2023 with all features). See data/README.md for
+# where to get the three data sets and the hashes of the files used in the paper.
 set -euo pipefail
-DATA_DIR="${1:?give the folder that holds Merged01.csv, Merged02.csv and Merged03.csv}"
-python scripts/prepare_data.py --data-dir "$DATA_DIR" --out data/study.parquet
-python scripts/check_window_features.py --study data/study.parquet \
-    --out results/tables/window_check.json
+CIC="${1:?give the folder that holds Merged01.csv, Merged02.csv and Merged03.csv}"
+TON="${2:?give the path of TON_IoT Train_Test_Network.csv}"
+UNSW="${3:?give the path of the UNSW-NB15 training-set CSV}"
 
-# Main protocol: the 31 window-invariant features.
-python scripts/run_lofo.py --study data/study.parquet --seeds 0 1 2 3 4 \
-    --feature-set invariant --out results/raw
-python scripts/aggregate.py --raw results/raw --out results/tables
-python scripts/latency.py --study data/study.parquet --feature-set invariant \
-    --out results/tables/latency.json
-python scripts/unseen_attribution.py --study data/study.parquet --seed 0 --feature-set invariant \
-    --out results/tables/unseen_attribution.csv
-python scripts/make_figures.py --raw results/raw --out results/figures
+# 1. Leakage-controlled study tables and manifests (data/<dataset>.parquet, *_manifest.json)
+python scripts/prepare_datasets.py --dataset ciciot2023 --raw "$CIC"
+python scripts/prepare_datasets.py --dataset toniot --raw "$TON"
+python scripts/prepare_datasets.py --dataset unswnb15 --raw "$UNSW"
 
-# Comparison: all 37 features, including the six window-scaled ones.
-python scripts/run_lofo.py --study data/study.parquet --seeds 0 1 2 3 4 \
-    --feature-set full --out results/raw_full
-python scripts/aggregate.py --raw results/raw_full --out results/tables_full
+# 2. Artefact audit: window-scaled CICIoT2023 columns and a single-feature probe per data set
+python scripts/check_window_features.py --study data/ciciot2023.parquet \
+    --out results/ciciot2023/tables/window_check.json
+for ds in ciciot2023 toniot unswnb15; do
+  python scripts/feature_probe.py --dataset "$ds" --out "results/$ds/tables/feature_probe.csv"
+done
 
-python scripts/export_latex.py --tables results/tables --raw results/raw \
-    --latency results/tables/latency.json --window-check results/tables/window_check.json \
-    --compare-tables results/tables_full --compare-raw results/raw_full --out paper_numbers
+# 3. Leave-one-family-out experiments (5 seeds each), then the all-feature comparison run
+bash run_experiments.sh
+
+# 4. Tables, significance tests, figures, latency and the LaTeX numbers used in the paper
+python scripts/aggregate_all.py --results results
+python scripts/make_figures.py --results results --out results/figures
+for ds in ciciot2023 toniot unswnb15; do
+  XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1" \
+    python scripts/latency.py --dataset "$ds" --out "results/$ds/tables/latency.json"
+done
+python scripts/export_latex.py --results results --data data --out paper_numbers
 python -m pytest -q tests

@@ -7,8 +7,8 @@ that the six columns in cotriage.data.WINDOW_SCALED_COLS are the window length o
 a window-independent column multiplied by it.
 
 Usage:
-    python scripts/check_window_features.py --study data/study.parquet \
-        --out results/tables/window_check.json
+    python scripts/check_window_features.py --study data/ciciot2023.parquet \
+        --out results/ciciot2023/tables/window_check.json
 """
 
 import argparse
@@ -29,8 +29,8 @@ PAIRS = [("ack_count", "ack_flag_number"), ("syn_count", "syn_flag_number"),
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--study", default="data/study.parquet")
-    ap.add_argument("--out", default="results/tables/window_check.json")
+    ap.add_argument("--study", default="data/ciciot2023.parquet")
+    ap.add_argument("--out", default="results/ciciot2023/tables/window_check.json")
     args = ap.parse_args()
     df = pd.read_parquet(args.study)
     n = df["Number"].to_numpy(np.float64)

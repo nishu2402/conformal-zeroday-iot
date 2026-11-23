@@ -1,0 +1,23 @@
+{
+  "dataset": "ciciot2023",
+  "held_out": "BruteForce",
+  "microseconds_per_flow_median": {
+    "lightgbm": 253.20811445000118,
+    "encoder": 6.6636346499990395,
+    "benign_knn": 123.27291105000313,
+    "class_knn": 543.6306220000006,
+    "pvalues": 0.5284402000029331,
+    "total": 928.5378022000032
+  },
+  "flows_per_second": 1076.9620769673352,
+  "batch": 20000,
+  "repeats": 5,
+  "threads": 1,
+  "reference_embeddings": 129816,
+  "reference_memory_MB": 31.693359375,
+  "encoder_parameters": 289799,
+  "lightgbm_trees_per_class": 215,
+  "cpu": "x86_64",
+  "cpu_count": 2,
+  "python": "3.13.18"
+}

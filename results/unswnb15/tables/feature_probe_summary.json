@@ -1,0 +1,9 @@
+{
+  "dataset": "unswnb15",
+  "n_features_probed": 73,
+  "max_family_macro_f1_kept": 0.4258236761504972,
+  "argmax_family_macro_f1_kept": "sbytes",
+  "max_auroc_kept": 0.8786270813787477,
+  "argmax_auroc_kept": "sttl",
+  "excluded": {}
+}

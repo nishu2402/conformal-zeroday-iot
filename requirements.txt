@@ -8,3 +8,6 @@ faiss-cpu==1.16.0
 pyarrow==26.0.1
 matplotlib==3.11.2
 pytest==9.1.1
+jax==0.12.1
+jaxlib==0.12.1
+optax==0.2.9

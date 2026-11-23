@@ -1,0 +1,23 @@
+{
+  "dataset": "unswnb15",
+  "held_out": "Worms",
+  "microseconds_per_flow_median": {
+    "lightgbm": 29.400071826588846,
+    "encoder": 6.699568984736262,
+    "benign_knn": 123.88576373565006,
+    "class_knn": 106.58954078903814,
+    "pvalues": 0.5208460938354673,
+    "total": 266.66462370444583
+  },
+  "flows_per_second": 3750.0287293763295,
+  "batch": 17946,
+  "repeats": 5,
+  "threads": 1,
+  "reference_embeddings": 44548,
+  "reference_memory_MB": 10.8759765625,
+  "encoder_parameters": 300681,
+  "lightgbm_trees_per_class": 56,
+  "cpu": "x86_64",
+  "cpu_count": 2,
+  "python": "3.13.18"
+}

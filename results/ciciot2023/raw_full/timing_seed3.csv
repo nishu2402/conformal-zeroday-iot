@@ -1,0 +1,6 @@
+step,seconds
+kNN_benign_fit+score_all,15.572336912155151
+IF_fit+score_all,2.4894399642944336
+AE_fit+score_all,3.379950761795044
+kNN_class_fit+score_all,63.498854637145996
+seed_total,206.41829252243042
