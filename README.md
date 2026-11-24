@@ -66,8 +66,8 @@ the tests in `results/summary/stats.json`, per-run outputs in `results/<dataset>
 
 ![false alarms and per-family outcomes](results/figures/fig_results.png)
 
-(a) The benign false-alarm rate of COAT follows the target `alpha` on all three data sets
-(band: range over runs). (b) to (d) What COAT does with the flows of each unseen family at
+(a) The benign false-alarm rate of COAT in every run at `alpha = 1%` (grey dots; black
+diamond: mean; dashed line: the target). (b) to (d) What COAT does with the flows of each unseen family at
 `alpha = 1%`, `beta = 5%` (blue: flagged as novel; orange: alerted with a wrong known family;
 grey: silent). The black tick marks the share of the family's flows that the LightGBM gate
 alone alerts on.
