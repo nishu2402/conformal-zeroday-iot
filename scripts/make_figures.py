@@ -1,9 +1,10 @@
 """Figures for the paper and the repository (vector PDF plus PNG, print friendly).
 
-fig_results       Fig. 2 of the paper. (a) benign false-alarm rate of COAT against the
-                  target alpha on the three data sets; (b)-(d) what COAT does with the flows
-                  of each unseen family at alpha = 1%, beta = 5% (novel, wrong known family,
-                  silent), with a tick for the share the LightGBM gate alone alerts on.
+fig_results       Fig. 2 of the paper. (a) benign false-alarm rate of COAT in every run at
+                  alpha = 1% on the three data sets, with the mean and the target; (b)-(d) what
+                  COAT does with the flows of each unseen family at alpha = 1%, beta = 5%
+                  (novel, wrong known family, silent), with a tick for the share the LightGBM
+                  gate alone alerts on.
 fig_tradeoff      share of unseen flows alerted against the benign false-alarm rate.
 fig_validity      false-alarm rate against alpha for every calibrated gate.
 fig_auroc         AUROC of every score on every data set.
@@ -32,14 +33,16 @@ from matplotlib.patches import Patch  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from cotriage.datasets import FAMILY_ORDER  # noqa: E402
 
-for path in glob.glob("/usr/share/texmf/fonts/opentype/public/tex-gyre/texgyretermes-*.otf"):
+# A TrueType Times clone (Liberation Serif) keeps the figure text close to the paper's Times
+# and embeds as a plain subset TrueType font.
+for path in glob.glob("/usr/share/fonts/truetype/liberation/LiberationSerif-*.ttf"):
     font_manager.fontManager.addfont(path)
 plt.rcParams.update({
     "font.family": "serif",
-    "font.serif": ["TeX Gyre Termes", "Times New Roman", "Times", "DejaVu Serif"],
+    "font.serif": ["Liberation Serif", "Times New Roman", "Times", "DejaVu Serif"],
     "mathtext.fontset": "stix",
-    "font.size": 7.5, "axes.labelsize": 7.5, "axes.titlesize": 8, "legend.fontsize": 6.8,
-    "xtick.labelsize": 6.8, "ytick.labelsize": 6.8,
+    "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8.5, "legend.fontsize": 7.5,
+    "xtick.labelsize": 7.5, "ytick.labelsize": 7.5,
     "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
     "axes.edgecolor": "#52514e", "axes.labelcolor": "#0b0b0b",
     "xtick.color": "#52514e", "ytick.color": "#52514e",
@@ -88,6 +91,34 @@ def save(fig, out: str, name: str) -> None:
 
 
 # ------------------------------------------------------------------ panels
+GREY = "#8a8984"
+
+
+def panel_false_alarms(ax, results: str, sets, alpha: float = 0.01) -> None:
+    """Benign false-alarm rate of COAT in every run at one target level."""
+    rng = np.random.default_rng(7)
+    ys = np.arange(len(sets))[::-1]
+    for y, (ds, _) in zip(ys, sets):
+        c = load(os.path.join(results, ds, "raw"), "curves")
+        c = c[(c.system == "Gate-COAT") & (np.abs(c.alpha - alpha) < 1e-9)]
+        v = 100 * c.benign_fpr.to_numpy()
+        ax.plot(v, y + rng.uniform(-0.2, 0.2, len(v)), ls="none", marker="o", ms=2.6, mew=0,
+                color=GREY, alpha=0.75, zorder=2)
+        ax.plot([v.mean()], [y], ls="none", marker="D", ms=4.6, color="#0b0b0b", mec="white",
+                mew=0.6, zorder=4)
+    ax.axvline(100 * alpha, color="#0b0b0b", lw=0.9, ls=(0, (3, 2)), zorder=3)
+    ax.set_yticks(ys)
+    ax.set_yticklabels([t for _, t in sets])
+    ax.set_ylim(-0.55, len(sets) - 0.45)
+    ax.set_xlim(0.5, 1.5)
+    ax.set_xticks([0.6, 0.8, 1.0, 1.2, 1.4])
+    ax.set_xlabel("Benign flows alerted (%)")
+    ax.set_title(r"(a) False alarms, $\alpha$ = 1%", pad=3)
+    ax.grid(True, axis="x")
+    ax.tick_params(axis="y", length=0)
+    tidy(ax, keep=("bottom",))
+
+
 def panel_validity(ax, results: str, sets) -> None:
     lims = (8e-4, 0.25)
     ax.plot(lims, lims, color="#8a8984", lw=0.8, ls=(0, (3, 2)), zorder=1)
@@ -120,8 +151,8 @@ def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str) -> None:
                 hatch=hatch, label=lab)
         left += v
     sup = out[out.system == "Gate-Sup"].set_index("heldout").reindex(fams)
-    ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=9, mew=1.4,
-            color="#0b0b0b", label="LightGBM gate alerts")
+    ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=9, mew=1.5,
+            color="#0b0b0b", label="LightGBM gate alone")
     ax.set_title(title, pad=3)
     ax.set_yticks(y)
     ax.set_yticklabels([NICE.get(f, f) for f in fams])
@@ -156,16 +187,22 @@ def panel_tradeoff(ax, cur: pd.DataFrame, title: str, first: bool) -> None:
 
 # ------------------------------------------------------------------ figures
 def fig_results(results: str, out: str, sets) -> None:
-    fig, axes = plt.subplots(1, 4, figsize=(FULL_W, 1.82),
-                             gridspec_kw=dict(width_ratios=[0.92, 1, 1, 1]))
-    panel_validity(axes[0], results, sets)
+    fig, axes = plt.subplots(1, 4, figsize=(FULL_W, 1.95), layout="constrained",
+                             gridspec_kw=dict(width_ratios=[0.95, 1, 1, 1]))
+    panel_false_alarms(axes[0], results, sets)
     for j, (ds, title) in enumerate(sets, start=1):
         o = pd.read_csv(os.path.join(results, ds, "tables", "outcomes_main.csv"))
         panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'bcd'[j - 1]}) {title}")
+    h_a = [Line2D([], [], ls="none", marker="o", ms=3.5, mew=0, color=GREY),
+           Line2D([], [], ls="none", marker="D", ms=4.2, color="#0b0b0b"),
+           Line2D([], [], color="#0b0b0b", lw=0.9, ls=(0, (3, 2)))]
+    l_a = ["One run", "Mean", r"Target $\alpha$"]
     h, lab = axes[1].get_legend_handles_labels()
-    fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.6, -0.2), ncol=4, frameon=False,
-               handlelength=1.6, columnspacing=1.4)
-    fig.subplots_adjust(wspace=0.55)
+    order = [lab.index(k) for k in ("Novel", "Wrong family", "Silent", "LightGBM gate alone")]
+    h, lab = [h[i] for i in order], [lab[i] for i in order]
+    fig.legend(h_a + h, l_a + lab, loc="outside lower center", ncol=7, frameon=False,
+               handlelength=1.8, columnspacing=1.6, handletextpad=0.5)
+    fig.get_layout_engine().set(w_pad=0.04, wspace=0.06)
     save(fig, out, "fig_results")
 
 
