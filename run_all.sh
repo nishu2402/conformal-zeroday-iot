@@ -6,8 +6,9 @@
 #                   /path/to/TON_IoT/Train_Test_Network.csv \
 #                   /path/to/UNSW-NB15/UNSW_NB15_training-set.csv
 #
-# Takes about 3 hours on a 2-core laptop CPU (125 leave-one-family-out runs with the
-# deep encoder, plus 35 runs of CICIoT2023 with all features). See data/README.md for
+# Takes about 4 hours on a 2-core laptop CPU (125 leave-one-family-out runs with the
+# deep encoder and the post-hoc baselines, 15 runs of CICIoT2023 with all features and
+# 10 cross-data-set runs). See data/README.md for
 # where to get the three data sets and the hashes of the files used in the paper.
 set -euo pipefail
 CIC="${1:?give the folder that holds Merged01.csv, Merged02.csv and Merged03.csv}"

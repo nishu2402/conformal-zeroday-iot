@@ -1,6 +1,6 @@
 step,seconds
-kNN_benign_fit+score_all,15.221075057983398
-IF_fit+score_all,2.1179845333099365
-AE_fit+score_all,3.1795623302459717
-kNN_class_fit+score_all,66.52751922607422
-seed_total,213.43197655677795
+kNN_benign_fit+score_all,17.438422918319702
+IF_fit+score_all,1.6674134731292725
+AE_fit+score_all,2.246703624725342
+kNN_class_fit+score_all,90.40256547927856
+seed_total,739.099846124649

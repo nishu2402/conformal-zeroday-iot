@@ -52,10 +52,15 @@
   ],
   "k": 10,
   "seeds": [
+    0,
     1,
     2,
     3,
     4
   ],
-  "deep": false
+  "deep": false,
+  "ce_seeds": [
+    0,
+    1
+  ]
 }

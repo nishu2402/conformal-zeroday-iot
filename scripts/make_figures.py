@@ -5,6 +5,11 @@ fig_results       Fig. 2 of the paper. (a) benign false-alarm rate of COAT in ev
                   COAT does with the flows of each unseen family at alpha = 1%, beta = 5%
                   (novel, wrong known family, silent), with a tick for the share the LightGBM
                   gate alone alerts on.
+fig_alpha_beta    Fig. 3 of the paper. (a) share of unseen flows COAT alerts on against alpha
+                  (beta = 5%); (b) share of unseen flows flagged novel and share of alerted
+                  known attacks called novel against beta (alpha = 1%), with the bound beta.
+fig_confusion     known family given to alerted unseen flows (rows: held-out family).
+fig_cross         cross-data-set check: false alarms with source and with target calibration.
 fig_tradeoff      share of unseen flows alerted against the benign false-alarm rate.
 fig_validity      false-alarm rate against alpha for every calibrated gate.
 fig_auroc         AUROC of every score on every data set.
@@ -52,6 +57,7 @@ plt.rcParams.update({
 })
 
 FULL_W = 18.0 / 2.54
+COL_W = 8.8 / 2.54
 DATASETS = [("ciciot2023", "CICIoT2023"), ("toniot", "TON_IoT"), ("unswnb15", "UNSW-NB15")]
 # Validated categorical order (slots 1-5); marker and dash pattern give a second encoding.
 CAT = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
@@ -67,8 +73,12 @@ GATE_STYLE = {
     "CombRaw": dict(color="#52514e", marker="P", ls=(0, (1, 1)), lw=1.0, label="LightGBM + raw kNN"),
 }
 OUTCOME = [("zd_novel", CAT[0], "Novel", None), ("zd_misattr", CAT[1], "Wrong family", "////"),
-           ("zd_silent", "#d6d5d0", "Silent", None)]
+           ("zd_silent", "#d6d5d0", "Missed", None)]
 NICE = {"BruteForce": "Brute force", "Reconnaissance": "Recon."}
+SHORT = {"BruteForce": "Brute f.", "Reconnaissance": "Recon.", "Ransomware": "Ransom.",
+         "Shellcode": "Shellc.", "Backdoor": "Backd.", "Injection": "Inject.", "Scanning": "Scan.",
+         "Password": "Passw.", "Spoofing": "Spoof.", "Analysis": "Anal.", "Exploits": "Expl.",
+         "Generic": "Gen.", "Fuzzers": "Fuzz."}
 
 
 def load(raw: str, stem: str) -> pd.DataFrame:
@@ -141,7 +151,7 @@ def panel_validity(ax, results: str, sets) -> None:
     tidy(ax)
 
 
-def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str) -> None:
+def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None) -> None:
     o = out[out.system == "Gate-COAT"].set_index("heldout").reindex(fams)
     y = np.arange(len(fams))[::-1]
     left = np.zeros(len(fams))
@@ -149,10 +159,19 @@ def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str) -> None:
         v = 100 * o[key].to_numpy()
         ax.barh(y, v, left=left, height=0.72, color=col, edgecolor="white", linewidth=0.6,
                 hatch=hatch, label=lab)
+        if key == "zd_misattr" and conf is not None:
+            # name the known family that received most of the wrong-family alerts
+            for yi, f, l0, w in zip(y, fams, left, v):
+                if f not in conf.index or w < 22:
+                    continue
+                to = conf.loc[f].idxmax()
+                ax.text(l0 + w / 2, yi, SHORT.get(to, to), ha="center", va="center", fontsize=6.8,
+                        color="#0b0b0b", zorder=6,
+                        bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.9))
         left += v
     sup = out[out.system == "Gate-Sup"].set_index("heldout").reindex(fams)
     ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=9, mew=1.5,
-            color="#0b0b0b", label="LightGBM gate alone")
+            color="#0b0b0b", label="LightGBM gate alone", zorder=7)
     ax.set_title(title, pad=3)
     ax.set_yticks(y)
     ax.set_yticklabels([NICE.get(f, f) for f in fams])
@@ -187,23 +206,124 @@ def panel_tradeoff(ax, cur: pd.DataFrame, title: str, first: bool) -> None:
 
 # ------------------------------------------------------------------ figures
 def fig_results(results: str, out: str, sets) -> None:
-    fig, axes = plt.subplots(1, 4, figsize=(FULL_W, 1.95), layout="constrained",
+    fig, axes = plt.subplots(1, 4, figsize=(FULL_W, 1.85), layout="constrained",
                              gridspec_kw=dict(width_ratios=[0.95, 1, 1, 1]))
     panel_false_alarms(axes[0], results, sets)
     for j, (ds, title) in enumerate(sets, start=1):
         o = pd.read_csv(os.path.join(results, ds, "tables", "outcomes_main.csv"))
-        panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'bcd'[j - 1]}) {title}")
+        cf = os.path.join(results, ds, "tables", "confusion_main.csv")
+        conf = pd.read_csv(cf, index_col=0) if os.path.exists(cf) else None
+        panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'bcd'[j - 1]}) {title}", conf)
     h_a = [Line2D([], [], ls="none", marker="o", ms=3.5, mew=0, color=GREY),
            Line2D([], [], ls="none", marker="D", ms=4.2, color="#0b0b0b"),
            Line2D([], [], color="#0b0b0b", lw=0.9, ls=(0, (3, 2)))]
     l_a = ["One run", "Mean", r"Target $\alpha$"]
     h, lab = axes[1].get_legend_handles_labels()
-    order = [lab.index(k) for k in ("Novel", "Wrong family", "Silent", "LightGBM gate alone")]
+    order = [lab.index(k) for k in ("Novel", "Wrong family", "Missed", "LightGBM gate alone")]
     h, lab = [h[i] for i in order], [lab[i] for i in order]
     fig.legend(h_a + h, l_a + lab, loc="outside lower center", ncol=7, frameon=False,
                handlelength=1.8, columnspacing=1.6, handletextpad=0.5)
     fig.get_layout_engine().set(w_pad=0.04, wspace=0.06)
     save(fig, out, "fig_results")
+
+
+def fig_alpha_beta(results: str, out: str, sets) -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(COL_W, 1.62), layout="constrained")
+    for ds, title in sets:
+        sab = pd.read_csv(os.path.join(results, ds, "tables", "sensitivity_alpha_beta.csv"))
+        st = DS_STYLE[ds]
+        a = sab[np.isclose(sab.beta, 0.05)].sort_values("alpha")
+        axes[0].plot(100 * a.alpha, 100 * a.zd_alert, color=st["color"], ls=st["ls"], marker=st["marker"],
+                     ms=3, lw=1.0, label=title)
+        b = sab[np.isclose(sab.alpha, 0.01)].sort_values("beta")
+        axes[1].plot(100 * b.beta, 100 * b.zd_novel, color=st["color"], ls=st["ls"], marker=st["marker"],
+                     ms=3, lw=1.0)
+        axes[1].plot(100 * b.beta, 100 * b.known_false_novel_given_alert, color=st["color"], ls=":",
+                     marker=st["marker"], mfc="white", ms=3, lw=0.9)
+    axes[1].plot([1, 20], [1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
+    axes[0].set_xscale("log")
+    axes[0].set_xticks([0.1, 0.5, 1, 5, 20])
+    axes[0].set_xticklabels(["0.1", "0.5", "1", "5", "20"])
+    axes[0].set_xlabel(r"$\alpha$ (%)")
+    axes[0].set_ylabel("Share of flows (%)")
+    axes[0].set_title("(a) Unseen flows alerted", pad=3)
+    axes[1].set_xscale("log")
+    axes[1].set_xticks([1, 2, 5, 10, 20])
+    axes[1].set_xticklabels(["1", "2", "5", "10", "20"])
+    axes[1].set_xlabel(r"$\beta$ (%)")
+    axes[1].set_title("(b) Flagged novel", pad=3)
+    for ax in axes:
+        ax.set_ylim(0, 100)
+        ax.grid(True, which="major")
+        tidy(ax)
+    h, lab = axes[0].get_legend_handles_labels()
+    h += [Line2D([], [], color="#0b0b0b", lw=1.0, marker="o", ms=3),
+          Line2D([], [], color="#0b0b0b", lw=0.9, ls=":", marker="o", mfc="white", ms=3),
+          Line2D([], [], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)))]
+    lab += ["Unseen flows", "Known attacks", r"Bound $\beta$"]
+    fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, handlelength=2.2,
+               columnspacing=1.0, handletextpad=0.4)
+    save(fig, out, "fig_alpha_beta")
+
+
+def fig_confusion(results: str, out: str, sets) -> None:
+    fig, axes = plt.subplots(1, len(sets), figsize=(FULL_W, 2.6), layout="constrained")
+    for ax, (ds, title) in zip(np.atleast_1d(axes), sets):
+        cf = os.path.join(results, ds, "tables", "confusion_main.csv")
+        if not os.path.exists(cf):
+            continue
+        c = 100 * pd.read_csv(cf, index_col=0).fillna(0.0)
+        cols = [f for f in FAMILY_ORDER[ds] if f in c.columns]
+        c = c.reindex(index=FAMILY_ORDER[ds], columns=cols).fillna(0.0)
+        ax.imshow(c.to_numpy(), cmap="Blues", vmin=0, vmax=100, aspect="auto")
+        for i in range(c.shape[0]):
+            for j in range(c.shape[1]):
+                v = c.iat[i, j]
+                if v >= 1:
+                    ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=6,
+                            color="white" if v > 55 else "#0b0b0b")
+        ax.set_xticks(range(c.shape[1]))
+        ax.set_xticklabels([SHORT.get(f, f) for f in cols], rotation=60, ha="right")
+        ax.set_yticks(range(c.shape[0]))
+        ax.set_yticklabels([NICE.get(f, f) for f in c.index])
+        ax.set_title(title, pad=3)
+        ax.set_xlabel("Known family named in the alert")
+        ax.tick_params(length=0)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+    np.atleast_1d(axes)[0].set_ylabel("Unseen family")
+    save(fig, out, "fig_confusion")
+
+
+def fig_cross(results: str, out: str) -> None:
+    files = sorted(glob.glob(os.path.join(results, "cross", "cross_seed*.csv")))
+    if not files:
+        return
+    X = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
+    names = {"toniot": "TON_IoT", "unswnb15": "UNSW-NB15"}
+    fig, axes = plt.subplots(1, 2, figsize=(FULL_W * 0.7, 2.1), layout="constrained", sharey=False)
+    for ax, (src, tgt) in zip(axes, (("toniot", "unswnb15"), ("unswnb15", "toniot"))):
+        g = X[(X.src == src) & (X.tgt == tgt)]
+        for cal, st, lab in (("source", dict(color=CAT[1], ls="--", marker="s"), "Calibrated on source benign"),
+                             ("target", dict(color=CAT[0], ls="-", marker="o"), "Calibrated on target benign")):
+            m = g[g.calibration == cal].groupby("alpha")[["benign_fpr", "attack_alert"]].mean()
+            ax.plot(100 * m.index, 100 * m.benign_fpr, lw=1.0, ms=3, label=lab, **st)
+        ax.plot([0.5, 5], [0.5, 5], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), label=r"Target $\alpha$")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xticks([0.5, 1, 2, 5])
+        ax.set_xticklabels(["0.5", "1", "2", "5"])
+        ax.set_yticks([0.5, 1, 5, 10, 50, 100])
+        ax.set_yticklabels(["0.5", "1", "5", "10", "50", "100"])
+        ax.minorticks_off()
+        ax.set_xlabel(r"$\alpha$ (%)")
+        ax.set_title(f"{names[src]} to {names[tgt]}", pad=3)
+        ax.grid(True, which="major")
+        tidy(ax)
+    axes[0].set_ylabel("Target benign flows alerted (%)")
+    h, lab = axes[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False)
+    save(fig, out, "fig_cross")
 
 
 def fig_tradeoff(results: str, out: str, sets) -> None:
@@ -251,14 +371,15 @@ def fig_auroc(results: str, out: str, sets) -> None:
     scores = [("COAT", "COAT (ours)"), ("CombRaw", "LightGBM + raw kNN"), ("Sup", "LightGBM"),
               ("DkNN", "Deep kNN"), ("DMaha", "Mahalanobis, emb."), ("kNN", "kNN, raw"),
               ("AE", "Autoencoder"), ("IF", "Isolation Forest"), ("-NegEnergy", "Energy, LightGBM"),
-              ("D-Energy", "Energy, encoder"), ("1-MSP", "MSP, LightGBM"), ("D-MSP", "MSP, encoder")]
-    fig, ax = plt.subplots(figsize=(FULL_W * 0.62, 2.6))
+              ("D-Energy", "Energy, encoder"), ("1-MSP", "MSP, LightGBM"), ("D-MSP", "MSP, encoder"),
+              ("D-ODIN", "ODIN, encoder"), ("D-ReAct", "ReAct, encoder"), ("D-OpenMax", "OpenMax, encoder")]
+    fig, ax = plt.subplots(figsize=(FULL_W * 0.62, 3.0))
     y = np.arange(len(scores))[::-1]
     for ds, title in sets:
         a = pd.read_csv(os.path.join(results, ds, "tables", "auroc_mean.csv"), index_col=0).loc["Mean"]
         st = DS_STYLE[ds]
-        ax.plot([a[s] for s, _ in scores], y, ls="none", marker=st["marker"], ms=4, color=st["color"],
-                label=title)
+        ax.plot([a.get(s, np.nan) for s, _ in scores], y, ls="none", marker=st["marker"], ms=4,
+                color=st["color"], label=title)
     ax.axvline(0.5, color="#8a8984", lw=0.8, ls=(0, (3, 2)))
     ax.set_yticks(y)
     ax.set_yticklabels([lab for _, lab in scores])
@@ -335,6 +456,9 @@ def main() -> None:
     os.makedirs(args.out, exist_ok=True)
     sets = [(d, t) for d, t in DATASETS if d in args.datasets]
     fig_results(args.results, args.out, sets)
+    fig_alpha_beta(args.results, args.out, sets)
+    fig_confusion(args.results, args.out, sets)
+    fig_cross(args.results, args.out)
     fig_tradeoff(args.results, args.out, sets)
     fig_validity(args.results, args.out, sets)
     fig_auroc(args.results, args.out, sets)

@@ -1,0 +1,14 @@
+,value
+auroc_DkNN,0.9790258017218787
+auroc_DkNN-CE,0.9716168419495254
+auroc_COAT,0.983250820566037
+auroc_COAT-CE,0.981472210281938
+stage2_auroc_Attr-fused,0.6064116109515371
+stage2_auroc_Attr-fused-ce,0.5998971923097784
+stage2_auroc_Attr-deep,0.5846038392638542
+stage2_auroc_Attr-deep-ce,0.5734466064000987
+novel_supcon,0.08824848153290533
+known_novel_supcon,0.007764336676671783
+novel_ce,0.08776740900598629
+known_novel_ce,0.00954460023887786
+seeds,"0,1"

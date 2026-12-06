@@ -13,6 +13,8 @@ Outputs in --out (CSV; metrics has one row per seed x held-out family x system x
   validity_seed{S}.csv     benign false-alarm rate of every gate vs alpha
   curves_seed{S}.csv       benign false alarms vs unseen alert rate (trade-off curves)
   sensitivity_seed{S}.csv  AUROC of deep kNN and COAT for several neighbourhood sizes k
+  confusion_seed{S}.csv    known family given to unseen flows that COAT alerts with a known label
+  perclass_seed{S}.csv     closed-set precision, recall and F1 per known class (LightGBM, encoder head)
   timing_seed{S}.csv
 
 Usage:
@@ -34,11 +36,15 @@ Stage-1 gates (each calibrated on the same benign calibration flows):
 Stage 2 (attribution) uses label-conditional (Mondrian) conformal p-values for each
 known family. Default ("fused"): the kNN distances to the family in the raw feature
 space and in the deep embedding are combined by the max of their tail ranks (fitted
-on the family's tuning flows) before one Mondrian p-value is computed, so a flow of a
-known family is called novel with probability at most beta. Deep-only, raw-only and
-softmax attributions are ablations.
+on the family's tuning flows) before one Mondrian p-value is computed. The p-value of
+family a is calibrated only on the calibration flows of family a that pass Stage 1 at
+the same gate and alpha, so for a flow of a known family that Stage 1 alerts on,
+P(called novel | alerted) <= beta. Deep-only, raw-only and softmax attributions are
+ablations.
 Baselines also include MSP and energy thresholds on the LightGBM logits and on the
-logits of the deep encoder's classification head.
+logits of the deep encoder's classification head, and ODIN, ReAct and OpenMax scores
+on the encoder. A second encoder trained with cross-entropy only (no supervised
+contrastive term) measures what the contrastive loss adds.
 """
 
 import argparse
@@ -50,6 +56,7 @@ import time
 import numpy as np
 import pandas as pd
 from scipy.special import logsumexp, softmax
+from sklearn.metrics import precision_recall_fscore_support
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from cotriage.conformal import TailRank, conformal_pvalues  # noqa: E402
@@ -57,6 +64,7 @@ from cotriage.data import FEATURE_SETS, LABEL_COL, assign_splits  # noqa: E402
 from cotriage.datasets import FAMILY_ORDER, learn_features  # noqa: E402
 from cotriage.deep import ContrastiveEncoder, DeepKNN, Mahalanobis  # noqa: E402
 from cotriage.metrics import auroc, macro_f1, triage_metrics  # noqa: E402
+from cotriage.ood import OpenMax, react_energy  # noqa: E402
 from cotriage.scores import (AEScore, BenignScaler, ClosedSetLGBM, IForestScore,  # noqa: E402
                              KNNScore)
 from cotriage.triage import (BENIGN, KNOWN, NOVEL, closed_set, gated,  # noqa: E402
@@ -64,7 +72,7 @@ from cotriage.triage import (BENIGN, KNOWN, NOVEL, closed_set, gated,  # noqa: E
 
 ALPHAS = [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2]
 CURVE_ALPHAS = np.unique(np.r_[np.logspace(-3.3, np.log10(0.3), 40), ALPHAS])
-BETAS = [0.01, 0.05, 0.1]
+BETAS = [0.01, 0.02, 0.05, 0.1, 0.2]
 MAIN_ALPHA, MAIN_BETA = 0.01, 0.05
 SENS_KS = [1, 5, 10, 20, 50]         # neighbourhood sizes for the deep kNN sensitivity check
 GATES = ["Sup", "IF", "AE", "kNN", "DMaha", "DkNN", "CombRaw", "COAT"]
@@ -78,7 +86,8 @@ def row_key(fv: np.ndarray) -> np.ndarray:
 
 
 def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int, out_dir: str,
-             deep: bool = True, only=None) -> None:
+             deep: bool = True, only=None, ce: bool = True) -> None:
+    """ce: also train the cross-entropy-only encoder (the supervised-contrastive ablation)."""
     FAMILIES = families
     gates = [g for g in GATES if deep or g not in DEEP_GATES]
     t_seed = time.time()
@@ -116,7 +125,7 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
 
     benign_fit_keys = set(row_key(X[is_benign & (split == "fit")]).tolist())
 
-    rows, aur, perlab, valid, curves, sens = [], [], [], [], [], []
+    rows, aur, perlab, valid, curves, sens, confusion, perclass = [], [], [], [], [], [], [], []
     for held in (only or FAMILIES):
         t_rot = time.time()
         known = fam != held
@@ -156,6 +165,7 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
 
         # Deep supervised-contrastive embedding of the known classes
         enc_loss, t_deep, deep_f1 = np.nan, 0.0, np.nan
+        t_ood, t_ce, eps = 0.0, 0.0, np.nan
         if deep:
             t0 = time.time()
             enc = ContrastiveEncoder(seed=seed).fit(Z[fit_m], fam[fit_m])
@@ -190,38 +200,75 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
             enc_loss = enc.loss_history[-1]
             t_deep = time.time() - t0
 
+            # Out-of-distribution baselines on the same encoder: ODIN, ReAct, OpenMax
+            t0 = time.time()
+            z_raw, _ = enc.raw_embed_and_logits(Z)
+            w_head, b_head = enc.head_weights()
+            s_react = np.full(len(X), np.nan)
+            s_react[ev_idx], _ = react_energy(z_raw[fit_m], z_raw[ev_idx], w_head, b_head)
+            eps = enc.odin_select_eps(Z[tune_m], seed=seed)
+            d_odin = np.full(len(X), np.nan)
+            d_odin[ev_idx] = enc.odin_scores(Z[ev_idx], eps=eps)
+            y_fit = np.array([classes.index(c) for c in fam[fit_m]])
+            om = OpenMax().fit(d_logits[fit_m], y_fit)
+            s_openmax = np.full(len(X), np.nan)
+            s_openmax[ev_idx] = om.unknown_prob(d_logits[ev_idx])
+            t_ood = time.time() - t0
+
+        ce_on = deep and ce
+        if ce_on:
+            # Ablation: the same encoder trained with cross-entropy only (lambda = 0)
+            t0 = time.time()
+            enc_ce = ContrastiveEncoder(seed=seed, lam=0.0).fit(Z[fit_m], fam[fit_m])
+            E_ce, _ = enc_ce.embed_and_logits(Z)
+            s_dknn_ce = np.full(len(X), np.nan)
+            s_dknn_ce[ev_idx] = DeepKNN(k).fit(E_ce[is_benign & (split == "fit")]).score(E_ce[ev_idx])
+            s_coat_ce = np.maximum(g_sup(np.nan_to_num(s_sup)),
+                                   TailRank(s_dknn_ce[tune_b])(np.nan_to_num(s_dknn_ce)))
+            a_deep_ce = {}
+            for f in known_attacks:
+                a_deep_ce[f] = np.full(len(X), np.nan)
+                a_deep_ce[f][ev_idx] = DeepKNN(k).fit(E_ce[(fam == f) & (split == "fit")]).score(E_ce[ev_idx])
+            t_ce = time.time() - t0
+
         cal_b = is_benign & cal_m
         p_gate = {g: np.full(len(X), np.nan) for g in gates}
         for g in gates:
             p_gate[g][ev_idx] = conformal_pvalues(gate_scores[g][cal_b], gate_scores[g][ev_idx])
 
-        # Stage-2 Mondrian p-values, one column per known attack family
-        p_att_knn = np.full((len(X), len(known_attacks)), np.nan)
-        p_att_sm = np.full((len(X), len(known_attacks)), np.nan)
-        p_att_deep = np.full((len(X), len(known_attacks)), np.nan)
-        for j, f in enumerate(known_attacks):
-            cal_f = (fam == f) & cal_m
-            p_att_knn[ev_idx, j] = conformal_pvalues(a_knn[f][cal_f], a_knn[f][ev_idx])
-            a_sm = 1.0 - prob[:, classes.index(f)]
-            p_att_sm[ev_idx, j] = conformal_pvalues(a_sm[cal_f], a_sm[ev_idx])
-            if deep:
-                p_att_deep[ev_idx, j] = conformal_pvalues(a_deep[f][cal_f], a_deep[f][ev_idx])
-        if not deep:
-            p_att_deep = p_att_knn
-        # Default stage 2: for each known family, combine the raw-feature and embedding
-        # distances with the max of tail ranks (fitted on the family's tuning flows),
-        # then compute one Mondrian p-value, so P(true family rejected) <= beta.
-        # (A Bonferroni combination of two p-values would need beta/2, which a family
-        # with fewer than 2/beta - 1 calibration flows can never reach.)
-        p_att_fused = p_att_knn
+        # Stage-2 nonconformity scores per known family (larger = less like that family).
+        # "fused": raw-feature and embedding kNN distances joined by the max of their tail
+        # ranks, fitted on the family's tuning flows. (A Bonferroni merge of two p-values
+        # would need beta/2, which a family with fewer than 2/beta - 1 calibration flows
+        # can never reach.)
+        s2 = {"raw": a_knn, "sm": {f: 1.0 - prob[:, classes.index(f)] for f in known_attacks}}
         if deep:
-            p_att_fused = np.full((len(X), len(known_attacks)), np.nan)
+            s2["deep"] = a_deep
+            fused = {}
+            for f in known_attacks:
+                tune_f = (fam == f) & tune_m
+                fused[f] = np.maximum(TailRank(a_knn[f][tune_f])(a_knn[f]),
+                                      TailRank(a_deep[f][tune_f])(np.nan_to_num(a_deep[f])))
+            s2["fused"] = fused
+            if ce_on:
+                s2["deep-ce"] = a_deep_ce
+                s2["fused-ce"] = {f: np.maximum(TailRank(a_knn[f][(fam == f) & tune_m])(a_knn[f]),
+                                                TailRank(a_deep_ce[f][(fam == f) & tune_m])(
+                                                    np.nan_to_num(a_deep_ce[f]))) for f in known_attacks}
+        else:
+            s2["fused"] = a_knn
+
+        def stage2_p(view: str, alert: np.ndarray) -> np.ndarray:
+            """Mondrian p-values of every known family, calibrated only on the calibration
+            flows of that family that pass Stage 1 (alert: boolean mask over all rows), so
+            the bound on known attacks called novel holds for alerted flows."""
+            P = np.ones((len(X), len(known_attacks)))
             for j, f in enumerate(known_attacks):
-                tune_f, cal_f = (fam == f) & tune_m, (fam == f) & cal_m
-                t_raw, t_emb = TailRank(a_knn[f][tune_f]), TailRank(a_deep[f][tune_f])
-                comb = np.maximum(t_raw(a_knn[f]), t_emb(np.nan_to_num(a_deep[f])))
-                p_att_fused[ev_idx, j] = conformal_pvalues(comb[cal_f], comb[ev_idx])
-        attrs = {"fused": p_att_fused, "deep": p_att_deep, "raw": p_att_knn, "sm": p_att_sm}
+                cal_f = (fam == f) & cal_m & alert
+                if cal_f.any():
+                    P[ev_idx, j] = conformal_pvalues(s2[view][f][cal_f], s2[view][f][ev_idx])
+            return P
+
         prob_att = prob[:, att_idx]
 
         # Populations
@@ -244,46 +291,39 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
         record("ClosedSet", out_cs, np.nan, np.nan, pred)
         cs_f1 = macro_f1(fam[test_m], np.array(classes)[pred[test_m]])
 
-        # Closed-set baseline without class weights (shows the weighting trade-off)
-        clf_u = ClosedSetLGBM(seed, class_weight=None).fit(X[fit_m], fam[fit_m], X[tune_m], fam[tune_m])
-        pred_u = np.full(len(X), -1)
-        pred_u[ev_idx] = clf_u.raw(X[ev_idx]).argmax(axis=1)
-        assert list(clf_u.classes_) == classes
-        out_cs_u = closed_set(pred_u, b_idx)
-        record("ClosedSet-unweighted", out_cs_u, np.nan, np.nan, pred_u)
-        cs_u_f1 = macro_f1(fam[test_m], np.array(classes)[pred_u[test_m]])
-
-        # Threshold open-set baselines (MSP, energy): reject beta of known cal flows,
-        # on the LightGBM logits and on the logits of the deep encoder's head
+        # Threshold open-set baselines: reject beta of known cal flows by an in-distribution
+        # score (larger = more in distribution), labels from the matching classifier
         osr = [("MSP-OSR", msp, pred), ("Energy-OSR", neg_e, pred)]
         if deep:
-            osr += [("DeepMSP-OSR", d_msp, d_pred), ("DeepEnergy-OSR", d_neg_e, d_pred)]
+            osr += [("DeepMSP-OSR", d_msp, d_pred), ("DeepEnergy-OSR", d_neg_e, d_pred),
+                    ("ODIN-OSR", d_odin, d_pred), ("ReAct-OSR", -s_react, d_pred),
+                    ("OpenMax-OSR", -s_openmax, d_pred)]
         for beta in BETAS:
             for name, sc, pr in osr:
                 tau = np.quantile(sc[cal_m], beta)
                 record(name, threshold_osr(sc, tau, pr, b_idx), np.nan, beta, pr)
 
-        # Two-stage conformal triage with different stage-1 gates
+        # Two-stage conformal triage with different stage-1 gates; Stage 2 is recalibrated
+        # on the gated calibration flows for every gate and alpha
         main_gate = "COAT" if deep else "CombRaw"
         ablations = ["deep", "raw", "sm"] if deep else ["sm"]
-        for beta in BETAS:
-            labs = {}
-            for nm, pa in attrs.items():
-                labs[nm] = np.full(len(X), -1)
-                labs[nm][ev_idx] = np.array(att_idx)[gated_labels(pa[ev_idx], beta, prob_att[ev_idx])]
-            for alpha in ALPHAS:
-                for g in gates:
-                    out = gated(np.nan_to_num(p_gate[g], nan=1.0), alpha,
-                                np.nan_to_num(p_att_fused, nan=0.0), beta)
-                    record(f"Gate-{g}", out, alpha, beta, labs["fused"])
-                for nm in ablations:
-                    out = gated(np.nan_to_num(p_gate[main_gate], nan=1.0), alpha,
-                                np.nan_to_num(attrs[nm], nan=0.0), beta)
-                    record(f"Gate-{main_gate}/{nm}-attr", out, alpha, beta, labs[nm])
-                if main_gate != "CombRaw":
-                    out = gated(np.nan_to_num(p_gate["CombRaw"], nan=1.0), alpha,
-                                np.nan_to_num(p_att_knn, nan=0.0), beta)
-                    record("Gate-CombRaw/raw-attr", out, alpha, beta, labs["raw"])
+        combos = [(f"Gate-{g}", g, "fused") for g in gates]
+        combos += [(f"Gate-{main_gate}/{nm}-attr", main_gate, nm) for nm in ablations]
+        if main_gate != "CombRaw":
+            combos.append(("Gate-CombRaw/raw-attr", "CombRaw", "raw"))
+        if ce_on:
+            combos.append(("Gate-COAT/fused-ce-attr", "COAT", "fused-ce"))
+        main_P = {}
+        for alpha in ALPHAS:
+            for name, g, view in combos:
+                pg = np.nan_to_num(p_gate[g], nan=1.0)
+                P = stage2_p(view, pg <= alpha)
+                if alpha == MAIN_ALPHA:
+                    main_P[name] = (pg, P)
+                for beta in BETAS:
+                    labs = np.full(len(X), -1)
+                    labs[ev_idx] = np.array(att_idx)[gated_labels(P[ev_idx], beta, prob_att[ev_idx])]
+                    record(name, gated(pg, alpha, P, beta), alpha, beta, labs)
 
         # Validity of the benign false-alarm guarantee (gate only)
         for g in gates:
@@ -299,44 +339,70 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
                 curves.append(dict(seed=seed, heldout=held, system=f"Gate-{g}", alpha=float(alpha),
                                    benign_fpr=float((pb_b <= alpha).mean()),
                                    zd_alert=float((pb_u <= alpha).mean())))
-        for name, o in (("ClosedSet", out_cs), ("ClosedSet-unweighted", out_cs_u)):
-            curves.append(dict(seed=seed, heldout=held, system=name, alpha=np.nan,
-                               benign_fpr=float((o[tb] != BENIGN).mean()),
-                               zd_alert=float((o[tu] != BENIGN).mean())))
+        curves.append(dict(seed=seed, heldout=held, system="ClosedSet", alpha=np.nan,
+                           benign_fpr=float((out_cs[tb] != BENIGN).mean()),
+                           zd_alert=float((out_cs[tu] != BENIGN).mean())))
+        if ce_on:     # Stage-1 alert curves of the cross-entropy-only ablation
+            for nm, sc in (("DkNN-CE", s_dknn_ce), ("COAT-CE", s_coat_ce)):
+                pv = np.full(len(X), np.nan)
+                pv[ev_idx] = conformal_pvalues(sc[cal_b], sc[ev_idx])
+                for alpha in CURVE_ALPHAS:
+                    curves.append(dict(seed=seed, heldout=held, system=f"Gate-{nm}", alpha=float(alpha),
+                                       benign_fpr=float((pv[tb] <= alpha).mean()),
+                                       zd_alert=float((pv[tu] <= alpha).mean())))
 
-        # Threshold-free separability. Stage-2 scores ("Attr-*") use the largest
-        # family p-value: a small value means no known family explains the flow.
+        # Threshold-free separability of the Stage-1 scores (larger = more anomalous)
         aur_scores = {**gate_scores, "1-MSP": 1.0 - msp, "-NegEnergy": -neg_e}
         if deep:
-            aur_scores.update({"D-MSP": 1.0 - d_msp, "D-Energy": -d_neg_e})
-        for nm, pa in attrs.items():
-            if deep or nm in ("raw", "sm"):
-                aur_scores[f"Attr-{nm}"] = -np.nanmax(np.nan_to_num(pa, nan=-1.0), axis=1)
+            aur_scores.update({"D-MSP": 1.0 - d_msp, "D-Energy": -d_neg_e, "D-ODIN": 1.0 - d_odin,
+                               "D-ReAct": s_react, "D-OpenMax": s_openmax})
+        if ce_on:
+            aur_scores.update({"DkNN-CE": s_dknn_ce, "COAT-CE": s_coat_ce})
         for name, sc in aur_scores.items():
-            stage2 = name.startswith("Attr-")
             aur.append(dict(seed=seed, heldout=held, score=name,
-                            auroc_benign_vs_unseen=np.nan if stage2 else auroc(sc[tb], sc[tu]),
-                            auroc_known_vs_unseen=np.nan if stage2 else auroc(sc[test_m], sc[tu]),
+                            auroc_benign_vs_unseen=auroc(sc[tb], sc[tu]),
+                            auroc_known_vs_unseen=auroc(sc[test_m], sc[tu]),
                             auroc_knownattack_vs_unseen=auroc(sc[tk], sc[tu])))
+        # Stage 2 alone, on the flows that Stage 1 alerts on at the main operating point:
+        # known attacks against unseen flows, scored by the largest family p-value (a small
+        # value means no known family explains the flow)
+        alert_main = np.nan_to_num(p_gate[main_gate], nan=1.0) <= MAIN_ALPHA
+        ka, ua = tk & alert_main, tu & alert_main
+        views = ["fused", "deep", "raw", "sm"] if deep else ["fused", "raw", "sm"]
+        if ce_on:
+            views += ["fused-ce", "deep-ce"]
+        for view in views:
+            sc = -stage2_p(view, alert_main).max(axis=1)
+            aur.append(dict(seed=seed, heldout=held, score=f"Attr-{view}",
+                            auroc_benign_vs_unseen=np.nan, auroc_known_vs_unseen=np.nan,
+                            auroc_knownattack_vs_unseen=auroc(sc[ka], sc[ua]) if ka.any() and ua.any()
+                            else np.nan, n_known_alerted=int(ka.sum()), n_unseen_alerted=int(ua.sum())))
 
         # Per fine-label outcomes of unseen flows at the main operating point
-        main = {
-            "ClosedSet": out_cs,
-            "ClosedSet-unweighted": out_cs_u,
-            "MSP-OSR": threshold_osr(msp, np.quantile(msp[cal_m], MAIN_BETA), pred, b_idx),
-            "Energy-OSR": threshold_osr(neg_e, np.quantile(neg_e[cal_m], MAIN_BETA), pred, b_idx),
-        }
-        if deep:
-            main["DeepMSP-OSR"] = threshold_osr(d_msp, np.quantile(d_msp[cal_m], MAIN_BETA), d_pred, b_idx)
-        for g in gates:
-            main[f"Gate-{g}"] = gated(np.nan_to_num(p_gate[g], nan=1.0), MAIN_ALPHA,
-                                      np.nan_to_num(p_att_fused, nan=0.0), MAIN_BETA)
-        for nm in ablations:
-            main[f"Gate-{main_gate}/{nm}-attr"] = gated(np.nan_to_num(p_gate[main_gate], nan=1.0),
-                                                        MAIN_ALPHA, np.nan_to_num(attrs[nm], nan=0.0),
-                                                        MAIN_BETA)
-        main["Gate-CombRaw/raw-attr"] = gated(np.nan_to_num(p_gate["CombRaw"], nan=1.0), MAIN_ALPHA,
-                                              np.nan_to_num(p_att_knn, nan=0.0), MAIN_BETA)
+        main = {"ClosedSet": out_cs}
+        for name, sc, pr in osr:
+            main[name] = threshold_osr(sc, np.quantile(sc[cal_m], MAIN_BETA), pr, b_idx)
+        for name, (pg, P) in main_P.items():
+            main[name] = gated(pg, MAIN_ALPHA, P, MAIN_BETA)
+
+        # Which known family COAT gives to the unseen flows it alerts with a known label
+        pg, P = main_P[f"Gate-{main_gate}"]
+        lab_main = np.full(len(X), -1)
+        lab_main[ev_idx] = np.array(att_idx)[gated_labels(P[ev_idx], MAIN_BETA, prob_att[ev_idx])]
+        mis = tu & (main[f"Gate-{main_gate}"] == KNOWN)
+        for ci in np.unique(lab_main[mis]):
+            confusion.append(dict(seed=seed, heldout=held, assigned=classes[ci],
+                                  share_of_unseen=float((lab_main[mis] == ci).sum() / tu.sum())))
+
+        # Closed-set precision, recall and F1 per known class on the known test flows
+        for model, pr in (("LightGBM", pred), ("Encoder", d_pred if deep else None)):
+            if pr is None:
+                continue
+            P_, R_, F_, N_ = precision_recall_fscore_support(
+                fam[test_m], np.array(classes)[pr[test_m]], labels=classes, zero_division=0)
+            for c, a_, r_, f_, n_ in zip(classes, P_, R_, F_, N_):
+                perclass.append(dict(seed=seed, heldout=held, model=model, cls=c, precision=a_,
+                                     recall=r_, f1=f_, support=int(n_)))
         unk_keys = row_key(X[tu])
         dup_benign = np.array([kk in benign_fit_keys for kk in unk_keys.tolist()])
         for fl in np.unique(lab[tu]):
@@ -350,7 +416,7 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
                                    dup_in_benign_fit=float(dup_benign[sel].mean())))
 
         rows.append(dict(seed=seed, heldout=held, system="_meta", closedset_macroF1=cs_f1,
-                         closedset_unweighted_macroF1=cs_u_f1,
+                         ood_seconds=t_ood, ce_seconds=t_ce, odin_eps=eps,
                          lgbm_best_iter=clf.best_iter, n_unseen=int(tu.sum()),
                          n_test_known=int(test_m.sum()), n_cal_benign=int(cal_b.sum()),
                          unseen_dup_in_benign_fit=float(dup_benign.mean()),
@@ -369,6 +435,9 @@ def run_seed(study: pd.DataFrame, feats: list, families: list, seed: int, k: int
     pd.DataFrame(curves).to_csv(os.path.join(out_dir, f"curves_seed{seed}.csv"), index=False)
     if sens:
         pd.DataFrame(sens).to_csv(os.path.join(out_dir, f"sensitivity_seed{seed}.csv"), index=False)
+    pd.DataFrame(confusion, columns=["seed", "heldout", "assigned", "share_of_unseen"]).to_csv(
+        os.path.join(out_dir, f"confusion_seed{seed}.csv"), index=False)
+    pd.DataFrame(perclass).to_csv(os.path.join(out_dir, f"perclass_seed{seed}.csv"), index=False)
     pd.DataFrame(timing, columns=["step", "seconds"]).to_csv(
         os.path.join(out_dir, f"timing_seed{seed}.csv"), index=False)
 
@@ -383,6 +452,8 @@ def main() -> None:
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--out", default="results/raw")
     ap.add_argument("--feature-set", default="invariant", choices=FEATURE_SETS)
+    ap.add_argument("--ce-seeds", type=int, nargs="*", default=[0, 1],
+                    help="seeds that also train the cross-entropy-only encoder (ablation)")
     args = ap.parse_args()
     study = pd.read_parquet(args.study or os.path.join("data", f"{args.dataset}.parquet"))
     feats = learn_features(study, args.dataset, args.feature_set)
@@ -393,9 +464,10 @@ def main() -> None:
     with open(os.path.join(args.out, "run_config.json"), "w") as fh:
         json.dump({"dataset": args.dataset, "feature_set": args.feature_set, "n_features": len(feats),
                    "features": feats, "families": families, "k": args.k, "seeds": args.seeds,
-                   "deep": not args.no_deep}, fh, indent=2)
+                   "deep": not args.no_deep, "ce_seeds": args.ce_seeds}, fh, indent=2)
     for s in args.seeds:
-        run_seed(study, feats, families, s, args.k, args.out, deep=not args.no_deep, only=args.only)
+        run_seed(study, feats, families, s, args.k, args.out, deep=not args.no_deep, only=args.only,
+                 ce=s in args.ce_seeds)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,10 @@ Reads results/<dataset>/raw/*.csv and writes, per data set, results/<dataset>/ta
   perlabel_main.csv               outcomes per fine label at the main operating point
   attr_auroc_mean.csv             stage-2 AUROC (known attack test flows vs unseen flows)
   sensitivity_k.csv               AUROC of deep kNN and COAT for k = 1, 5, 10, 20, 50
+  sensitivity_alpha_beta.csv      COAT outcomes for every alpha and beta
+  ce_ablation.csv                 supervised contrastive vs cross-entropy-only encoder (same seeds)
+  confusion_main.csv              known family given to alerted unseen flows (share of unseen flows)
+  perclass_f1.csv                 closed-set precision, recall and F1 per known class
   meta.csv                        closed-set macro-F1, deep-encoder time, rotation time
 and results/summary/: auroc_by_dataset.csv, attr_auroc_by_dataset.csv,
 outcomes_by_dataset.csv, stats.json (Friedman and Wilcoxon-Holm tests).
@@ -29,8 +33,14 @@ from scipy import stats
 MAIN_ALPHA, MAIN_BETA = 0.01, 0.05
 BUDGETS = [0.002, 0.01, 0.05, 0.10]
 SCORES = ["Sup", "IF", "AE", "kNN", "DMaha", "DkNN", "CombRaw", "COAT", "1-MSP", "-NegEnergy",
-          "D-MSP", "D-Energy"]
-ATTRS = ["Attr-fused", "Attr-deep", "Attr-raw", "Attr-sm"]
+          "D-MSP", "D-Energy", "D-ODIN", "D-ReAct", "D-OpenMax"]
+# Scores in the Friedman and Wilcoxon tests and in Table 2 of the paper. The post-hoc detectors
+# (MSP, energy, ODIN, ReAct, OpenMax) are tested on the encoder, the network they were designed
+# for; the LightGBM softmax and energy scores stay in the tables of the repository.
+TESTED = [s for s in SCORES if s not in ("1-MSP", "-NegEnergy")]
+ATTRS = ["Attr-fused", "Attr-deep", "Attr-raw", "Attr-sm", "Attr-fused-ce", "Attr-deep-ce"]
+SENS_COLS = ["benign_fpr", "zd_alert", "zd_silent", "zd_misattr", "zd_novel", "known_alert",
+             "known_false_novel_given_alert"]
 # Gate systems compared with COAT on triage outcomes (all use the default stage 2)
 GATE_SYSTEMS = ["Gate-Sup", "Gate-IF", "Gate-AE", "Gate-kNN", "Gate-DMaha", "Gate-DkNN", "Gate-CombRaw"]
 STAGE2_SYSTEMS = ["Gate-COAT/deep-attr", "Gate-COAT/raw-attr", "Gate-COAT/sm-attr", "Gate-CombRaw/raw-attr"]
@@ -72,8 +82,9 @@ def aggregate(ds_dir: str, raw_name: str = "raw", tab_name: str = "tables") -> d
     # Outcomes at the main operating point
     sel = met[met.system != "_meta"]
     sel = sel[((sel.alpha == MAIN_ALPHA) | sel.alpha.isna()) & ((sel.beta == MAIN_BETA) | sel.beta.isna())]
-    cols = ["benign_fpr", "known_alert", "known_false_novel", "zd_silent", "zd_misattr", "zd_novel",
-            "zd_alert", "known_attr_acc"]
+    cols = ["benign_fpr", "known_alert", "known_false_novel", "known_false_novel_given_alert",
+            "zd_silent", "zd_misattr", "zd_novel", "zd_alert", "known_attr_acc"]
+    cols = [c for c in cols if c in sel.columns]
     oc = sel.groupby(["system", "heldout"])[cols].mean()
     oc.to_csv(os.path.join(out, "outcomes_main.csv"))
     ocr = sel.groupby(["system", "heldout"])[cols].agg(["min", "max"])
@@ -92,6 +103,8 @@ def aggregate(ds_dir: str, raw_name: str = "raw", tab_name: str = "tables") -> d
         cs_fpr, cs_alert = float(cs.benign_fpr.iloc[0]), float(cs.zd_alert.iloc[0])
         for g in gates:
             cg = c[c.system == g]
+            if cg.empty:            # ablation gates exist only for some seeds
+                continue
             fm.append(dict(seed=seed, heldout=held, gate=g.replace("Gate-", ""), cs_fpr=cs_fpr,
                            cs_alert=cs_alert, gate_alert=interp_alert_at_fpr(cg, cs_fpr)))
             for b in BUDGETS:
@@ -113,12 +126,51 @@ def aggregate(ds_dir: str, raw_name: str = "raw", tab_name: str = "tables") -> d
         sens.groupby("k")[["auroc_dknn", "auroc_coat"]].agg(["mean", "min"]).to_csv(
             os.path.join(out, "sensitivity_k.csv"))
 
+    # COAT (or the main gate) at every alpha and beta
+    main_gate = "Gate-COAT" if (met.system == "Gate-COAT").any() else "Gate-CombRaw"
+    g = met[met.system == main_gate]
+    scols = [c for c in SENS_COLS if c in g.columns]
+    sab = g.groupby(["alpha", "beta"])[scols].mean()
+    if "known_false_novel_given_alert" in g.columns:
+        sab["known_false_novel_given_alert_max"] = g.groupby(["alpha", "beta"]).known_false_novel_given_alert.max()
+    sab.to_csv(os.path.join(out, "sensitivity_alpha_beta.csv"))
+
+    # Supervised contrastive vs cross-entropy-only encoder, on the seeds that trained both
+    if (aur.score == "COAT-CE").any():
+        ce_seeds = sorted(aur[aur.score == "COAT-CE"].seed.unique())
+        a2 = aur[aur.seed.isin(ce_seeds)]
+        rows = {}
+        for sc in ("DkNN", "DkNN-CE", "COAT", "COAT-CE"):
+            rows[f"auroc_{sc}"] = a2[a2.score == sc].groupby("heldout").auroc_benign_vs_unseen.mean().mean()
+        for sc in ("Attr-fused", "Attr-fused-ce", "Attr-deep", "Attr-deep-ce"):
+            rows[f"stage2_auroc_{sc}"] = a2[a2.score == sc].groupby("heldout") \
+                .auroc_knownattack_vs_unseen.mean().mean()
+        m2 = sel[sel.seed.isin(ce_seeds)]
+        for sysname, tag in (("Gate-COAT", "supcon"), ("Gate-COAT/fused-ce-attr", "ce")):
+            mm = m2[m2.system == sysname].groupby("heldout")[["zd_novel", "known_false_novel_given_alert"]].mean().mean()
+            rows[f"novel_{tag}"], rows[f"known_novel_{tag}"] = mm["zd_novel"], mm["known_false_novel_given_alert"]
+        rows["seeds"] = ",".join(str(x) for x in ce_seeds)
+        pd.Series(rows).to_csv(os.path.join(out, "ce_ablation.csv"), header=["value"])
+
+    # Known family given to the unseen flows that COAT alerts with a known label
+    if glob.glob(os.path.join(raw, "confusion_seed*.csv")):
+        conf = load(raw, "confusion")
+        if len(conf):
+            piv = conf.pivot_table(index=["seed", "heldout"], columns="assigned", values="share_of_unseen",
+                                   aggfunc="sum", fill_value=0.0)
+            piv.groupby(level="heldout").mean().reindex(fams).to_csv(os.path.join(out, "confusion_main.csv"))
+    # Closed-set quality per known class (LightGBM and the encoder head)
+    if glob.glob(os.path.join(raw, "perclass_seed*.csv")):
+        pc = load(raw, "perclass")
+        pc.groupby(["model", "cls"])[["precision", "recall", "f1", "support"]].mean() \
+            .to_csv(os.path.join(out, "perclass_f1.csv"))
+
     meta = met[met.system == "_meta"]
-    keep = [c for c in ["closedset_macroF1", "closedset_unweighted_macroF1", "deep_macroF1", "n_unseen",
-                        "n_cal_benign", "unseen_dup_in_benign_fit", "deep_seconds", "deep_final_loss",
-                        "rotation_seconds"] if c in meta.columns]
+    keep = [c for c in ["closedset_macroF1", "deep_macroF1", "n_unseen", "n_cal_benign",
+                        "unseen_dup_in_benign_fit", "deep_seconds", "deep_final_loss", "ood_seconds",
+                        "ce_seconds", "odin_eps", "rotation_seconds"] if c in meta.columns]
     meta[["seed", "heldout"] + keep].to_csv(os.path.join(out, "meta.csv"), index=False)
-    return {"auroc": aur, "outcomes": oc, "families": fams, "main_rows": sel}
+    return {"auroc": aur, "outcomes": oc, "families": fams, "main_rows": sel, "metrics": met}
 
 
 def holm(pvals: dict) -> dict:
@@ -172,7 +224,7 @@ def main() -> None:
 
     # Friedman test over all (dataset, held-out family, seed) blocks, then COAT against each score
     B = pd.concat(blocks, ignore_index=True)
-    scores = [s for s in SCORES if s in B.columns]
+    scores = [s for s in TESTED if s in B.columns]
     M = B[scores].dropna()
     fr = stats.friedmanchisquare(*[M[s].to_numpy() for s in scores])
     ranks = M.rank(axis=1, ascending=False).mean()
@@ -187,7 +239,17 @@ def main() -> None:
     adj = holm({s: v["p"] for s, v in wil.items()})
     for s in wil:
         wil[s]["p_holm"] = adj[s]
-    out = {"n_blocks": int(len(M)), "scores": scores,
+    # COAT with the supervised contrastive encoder against COAT with a cross-entropy-only encoder
+    ce_tests = {}
+    for a_sc, b_sc in (("COAT", "COAT-CE"), ("DkNN", "DkNN-CE")):
+        if b_sc in B.columns:
+            pair = B[[a_sc, b_sc]].dropna()
+            if len(pair) > 5:
+                d = pair[a_sc] - pair[b_sc]
+                ce_tests[f"{a_sc}_vs_{b_sc}"] = dict(
+                    n=int(len(pair)), mean_diff=float(d.mean()), better=int((d > 0).sum()),
+                    worse=int((d < 0).sum()), p=float(stats.wilcoxon(pair[a_sc], pair[b_sc]).pvalue))
+    out = {"n_blocks": int(len(M)), "scores": scores, "ce_tests": ce_tests,
            "friedman_chi2": float(fr.statistic), "friedman_p": float(fr.pvalue),
            "mean_rank": {s: float(r) for s, r in ranks.items()}, "wilcoxon_coat_vs": wil}
 

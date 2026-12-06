@@ -144,6 +144,53 @@ class ContrastiveEncoder:
     def transform(self, X: np.ndarray) -> np.ndarray:
         return self.embed_and_logits(X)[0]
 
+    def raw_embed_and_logits(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Embeddings before length normalisation (the input of the head) and logits."""
+        return self._forward_np(X)
+
+    def head_weights(self) -> tuple[np.ndarray, np.ndarray]:
+        return np.asarray(self.params["head"]["w"]), np.asarray(self.params["head"]["b"])
+
+    def odin_scores(self, X: np.ndarray, temperature: float = 1000.0, eps: float = 0.0,
+                    chunk: int = 8192) -> np.ndarray:
+        """ODIN (Liang et al., 2018): largest temperature-scaled softmax probability after
+        a small input step that raises it. Larger = more in distribution."""
+        T = float(temperature)
+        key = (T, float(eps))
+        if getattr(self, "_odin_key", None) != key:
+            params = self.params
+
+            def log_top(x):
+                _, lg = forward(params, x)
+                return jax.nn.log_softmax(lg / T).max(axis=-1).sum()
+
+            grad = jax.grad(log_top)
+
+            def score(x):
+                xp = x + eps * jnp.sign(grad(x))
+                _, lg = forward(params, xp)
+                return jax.nn.softmax(lg / T).max(axis=-1)
+
+            self._odin_fn, self._odin_key = jax.jit(score), key
+        X = np.asarray(X, dtype=np.float32)
+        out = []
+        for i in range(0, len(X), chunk):
+            xb = X[i:i + chunk]
+            n = len(xb)
+            if n < chunk:
+                xb = np.vstack([xb, np.zeros((chunk - n, X.shape[1]), np.float32)])
+            out.append(np.asarray(self._odin_fn(xb))[:n])
+        return np.concatenate(out) if out else np.zeros(0)
+
+    def odin_select_eps(self, X_tune: np.ndarray, grid=(0.0, 0.0025, 0.005, 0.01, 0.02, 0.04, 0.08),
+                        temperature: float = 1000.0, max_rows: int = 5000, seed: int = 0) -> float:
+        """Pick the input step with known flows only (no unseen data): the step that gives
+        the largest mean score on the tuning flows, as in Generalized ODIN."""
+        rng = np.random.default_rng(seed)
+        idx = rng.choice(len(X_tune), size=min(max_rows, len(X_tune)), replace=False)
+        means = [float(self.odin_scores(X_tune[idx], temperature, e).mean()) for e in grid]
+        return float(grid[int(np.argmax(means))])
+
     def embed_and_logits(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Unit-length embeddings and the class logits of the classification head."""
         z, logits = self._forward_np(X)

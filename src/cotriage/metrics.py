@@ -25,6 +25,8 @@ def triage_metrics(outcome: np.ndarray, is_benign: np.ndarray, is_known_attack: 
         "known_alert": _rate(ok != BENIGN),
         "known_false_novel": _rate(ok == NOVEL),
         "known_missed": _rate(ok == BENIGN),
+        # the quantity Stage 2 bounds by beta: known attacks called novel among those alerted
+        "known_false_novel_given_alert": _rate(ok[ok != BENIGN] == NOVEL),
         "zd_silent": _rate(ou == BENIGN),
         "zd_misattr": _rate(ou == KNOWN),
         "zd_novel": _rate(ou == NOVEL),

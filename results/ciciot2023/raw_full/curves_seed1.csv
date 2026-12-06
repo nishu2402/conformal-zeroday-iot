@@ -240,7 +240,6 @@ seed,heldout,system,alpha,benign_fpr,zd_alert
 1,DDoS,Gate-CombRaw,0.25463202122909223,0.2555,1.0
 1,DDoS,Gate-CombRaw,0.29999999999999993,0.3008,1.0
 1,DDoS,ClosedSet,,0.1501,0.9999414056777898
-1,DDoS,ClosedSet-unweighted,,0.0877,0.9999218742370531
 1,DoS,Gate-Sup,0.0005011872336272725,0.0003,0.9997603283501603
 1,DoS,Gate-Sup,0.000590484140063855,0.0003,0.9997603283501603
 1,DoS,Gate-Sup,0.0006956911434943962,0.0004,0.9997902873063902
@@ -482,7 +481,6 @@ seed,heldout,system,alpha,benign_fpr,zd_alert
 1,DoS,Gate-CombRaw,0.25463202122909223,0.2541,1.0
 1,DoS,Gate-CombRaw,0.29999999999999993,0.297,1.0
 1,DoS,ClosedSet,,0.1523,1.0
-1,DoS,ClosedSet-unweighted,,0.089,1.0
 1,Mirai,Gate-Sup,0.0005011872336272725,0.0006,0.9996
 1,Mirai,Gate-Sup,0.000590484140063855,0.0006,0.9996
 1,Mirai,Gate-Sup,0.0006956911434943962,0.0007,0.9996
@@ -724,4 +722,3 @@ seed,heldout,system,alpha,benign_fpr,zd_alert
 1,Mirai,Gate-CombRaw,0.25463202122909223,0.2541,1.0
 1,Mirai,Gate-CombRaw,0.29999999999999993,0.3033,1.0
 1,Mirai,ClosedSet,,0.1482,1.0
-1,Mirai,ClosedSet-unweighted,,0.0888,1.0

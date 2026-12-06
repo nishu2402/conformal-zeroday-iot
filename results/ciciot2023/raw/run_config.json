@@ -52,5 +52,9 @@
     3,
     4
   ],
-  "deep": true
+  "deep": true,
+  "ce_seeds": [
+    0,
+    1
+  ]
 }
