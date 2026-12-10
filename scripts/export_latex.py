@@ -38,10 +38,10 @@ OUTCOME_ROWS = [("ClosedSet", None, "Closed-set LightGBM", False),
                 None,
                 ("Gate-IF", "IF", "Isolation Forest~\\cite{liu2008isolation}", True),
                 ("Gate-AE", "AE", "Autoencoder~\\cite{mirsky2018kitsune}", True),
-                ("Gate-kNN", "kNN", "$k$NN, raw features", True),
+                ("Gate-kNN", "kNN", "Raw $k$NN", True),
                 ("Gate-DMaha", "DMaha", "Mahalanobis~\\cite{lee2018mahalanobis}", True),
-                ("Gate-DkNN", "DkNN", "$k$NN, embedding~\\cite{sun2022knn}", True),
-                ("Gate-Sup", "Sup", "LightGBM", True),
+                ("Gate-DkNN", "DkNN", "Deep $k$NN~\\cite{sun2022knn}", True),
+                ("Gate-Sup", "Sup", "LightGBM gate", True),
                 ("Gate-CombRaw/raw-attr", "CombRaw", "LightGBM + raw $k$NN", True),
                 ("Gate-COAT", "COAT", "\\textbf{COAT}", True)]
 # Stage-2 ablations are reported in the text (macros nov*Attr*); add rows here to tabulate them,
@@ -214,6 +214,9 @@ def main() -> None:
         M.add(f"nStudy{s}", thousands(m["rows_final"]))
         M.add(f"nFeat{s}", str(m["n_features"]))
         M.add(f"nFam{s}", str(len(fams)))
+        small = min(fams, key=fams.get)
+        M.add(f"nSmallFam{s}", tex_escape({"BruteForce": "Brute force"}.get(small, small)))
+        M.add(f"nSmallN{s}", thousands(fams[small]))
         M.add(f"nBenAtt{s}", thousands(m["dedup"]["vectors_labelled_both_benign_and_attack"]))
         M.add(f"nMultiLab{s}", thousands(m["dedup"]["vectors_with_several_labels"]))
         meta = D[ds]["meta"]
@@ -267,7 +270,7 @@ def main() -> None:
     second = order[1] if order[0] == "COAT" else order[0]
     M.add("rankSecondVal", num(ranks[second], 2))
     names = {r[1]: r[2] for r in OUTCOME_ROWS if r is not None and r[1]}
-    nice = {"Sup": "the LightGBM gate", "CombRaw": "LightGBM with raw $k$NN", "DkNN": "deep $k$NN",
+    nice = {"Sup": "the LightGBM gate", "CombRaw": "LightGBM + raw $k$NN", "DkNN": "deep $k$NN",
             "kNN": "raw $k$NN", "DMaha": "Mahalanobis", "D-ODIN": "ODIN", "D-ReAct": "ReAct",
             "D-OpenMax": "OpenMax", "D-MSP": "MSP", "D-Energy": "energy", "IF": "Isolation Forest",
             "AE": "the autoencoder"}
@@ -309,6 +312,7 @@ def main() -> None:
 
     # ---------------------------------------------------------------- outcomes and validity
     fa_max_all = 0.0
+    coat_fa, coat_fnov, beat_fa = [], [], []
     for ds in DATASETS:
         s = DS_MAC[ds]
         S = system_means(D[ds]["out"])
@@ -331,6 +335,19 @@ def main() -> None:
             if "known_false_novel_given_alert" in r:
                 M.add(f"fnovAlert{mac}{s}", pct(r.known_false_novel_given_alert))
             M.add(f"alert{mac}{s}", pct(r.zd_alert))
+        # lowest missed-detection rate among the calibrated gates other than COAT
+        gates = {"Gate-IF": "Isolation Forest", "Gate-AE": "the autoencoder", "Gate-kNN": "raw $k$NN",
+                 "Gate-DMaha": "Mahalanobis", "Gate-DkNN": "deep $k$NN", "Gate-Sup": "the LightGBM gate",
+                 "Gate-CombRaw/raw-attr": "LightGBM + raw $k$NN"}
+        other = S.loc[[g for g in gates if g in S.index], "zd_silent"].sort_values()
+        M.add(f"silBestOther{s}", pct(other.iloc[0]))
+        M.add(f"silBestOtherName{s}", gates[other.index[0]])
+        # uncalibrated methods that missed fewer unseen flows than COAT, and their false alarms
+        for u in ("ClosedSet", "DeepMSP-OSR", "DeepEnergy-OSR", "ODIN-OSR", "ReAct-OSR", "OpenMax-OSR"):
+            if u in S.index and S.loc[u].zd_silent < S.loc["Gate-COAT"].zd_silent:
+                beat_fa.append(S.loc[u].benign_fpr)
+        coat_fa.append(S.loc["Gate-COAT"].benign_fpr)
+        coat_fnov.append(S.loc["Gate-COAT"].known_false_novel_given_alert)
         rng = D[ds]["out_rng"]
         coat_max_fa = rng.loc["Gate-COAT"][("benign_fpr", "max")].max()
         M.add(f"faCoatMax{s}", pct(coat_max_fa, 2))
@@ -357,6 +374,11 @@ def main() -> None:
                 M.add(f"budOne{mac}{s}", pct(bb["alert"].mean()))
 
     M.add("faCoatMaxAll", pct(fa_max_all, 2))
+    M.add("valCoatMin", pct(min(coat_fa), 2))
+    M.add("valCoatMax", pct(max(coat_fa), 2))
+    M.add("fnovAlertCoatMax", pct(max(coat_fnov)))
+    M.add("faBeatMin", pct(min(beat_fa)))
+    M.add("faBeatMax", pct(max(beat_fa)))
 
     # threshold (softmax / energy) baselines: worst false-alarm and false-novel rates
     osr = ["DeepMSP-OSR", "DeepEnergy-OSR", "ODIN-OSR", "ReAct-OSR", "OpenMax-OSR"]

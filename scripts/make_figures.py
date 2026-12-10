@@ -5,9 +5,10 @@ fig_results       Fig. 2 of the paper. (a) benign false-alarm rate of COAT in ev
                   COAT does with the flows of each unseen family at alpha = 1%, beta = 5%
                   (novel, wrong known family, silent), with a tick for the share the LightGBM
                   gate alone alerts on.
-fig_alpha_beta    Fig. 3 of the paper. (a) share of unseen flows COAT alerts on against alpha
-                  (beta = 5%); (b) share of unseen flows flagged novel and share of alerted
-                  known attacks called novel against beta (alpha = 1%), with the bound beta.
+fig_alpha_beta    Fig. 3 of the paper. (a) shares of unseen and of benign flows COAT alerts on
+                  against alpha (beta = 5%); (b) share of unseen flows flagged novel and share of
+                  alerted known attacks called novel against beta (alpha = 1%), with alpha and
+                  beta as reference lines.
 fig_confusion     known family given to alerted unseen flows (rows: held-out family).
 fig_cross         cross-data-set check: false alarms with source and with target calibration.
 fig_tradeoff      share of unseen flows alerted against the benign false-alarm rate.
@@ -75,10 +76,7 @@ GATE_STYLE = {
 OUTCOME = [("zd_novel", CAT[0], "Novel", None), ("zd_misattr", CAT[1], "Wrong family", "////"),
            ("zd_silent", "#d6d5d0", "Missed", None)]
 NICE = {"BruteForce": "Brute force", "Reconnaissance": "Recon."}
-SHORT = {"BruteForce": "Brute f.", "Reconnaissance": "Recon.", "Ransomware": "Ransom.",
-         "Shellcode": "Shellc.", "Backdoor": "Backd.", "Injection": "Inject.", "Scanning": "Scan.",
-         "Password": "Passw.", "Spoofing": "Spoof.", "Analysis": "Anal.", "Exploits": "Expl.",
-         "Generic": "Gen.", "Fuzzers": "Fuzz."}
+SHORT = {"BruteForce": "Brute force", "Reconnaissance": "Recon.", "Ransomware": "Ransom."}
 
 
 def load(raw: str, stem: str) -> pd.DataFrame:
@@ -151,7 +149,8 @@ def panel_validity(ax, results: str, sets) -> None:
     tidy(ax)
 
 
-def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None) -> None:
+def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None, label_size=8.0,
+                   min_label=24) -> None:
     o = out[out.system == "Gate-COAT"].set_index("heldout").reindex(fams)
     y = np.arange(len(fams))[::-1]
     left = np.zeros(len(fams))
@@ -162,15 +161,15 @@ def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None) -> 
         if key == "zd_misattr" and conf is not None:
             # name the known family that received most of the wrong-family alerts
             for yi, f, l0, w in zip(y, fams, left, v):
-                if f not in conf.index or w < 22:
+                if f not in conf.index or w < min_label:
                     continue
                 to = conf.loc[f].idxmax()
-                ax.text(l0 + w / 2, yi, SHORT.get(to, to), ha="center", va="center", fontsize=6.8,
+                ax.text(l0 + w / 2, yi, SHORT.get(to, to), ha="center", va="center", fontsize=label_size,
                         color="#0b0b0b", zorder=6,
                         bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.9))
         left += v
     sup = out[out.system == "Gate-Sup"].set_index("heldout").reindex(fams)
-    ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=9, mew=1.5,
+    ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=11, mew=1.8,
             color="#0b0b0b", label="LightGBM gate alone", zorder=7)
     ax.set_title(title, pad=3)
     ax.set_yticks(y)
@@ -206,64 +205,78 @@ def panel_tradeoff(ax, cur: pd.DataFrame, title: str, first: bool) -> None:
 
 # ------------------------------------------------------------------ figures
 def fig_results(results: str, out: str, sets) -> None:
-    fig, axes = plt.subplots(1, 4, figsize=(FULL_W, 1.85), layout="constrained",
-                             gridspec_kw=dict(width_ratios=[0.95, 1, 1, 1]))
-    panel_false_alarms(axes[0], results, sets)
-    for j, (ds, title) in enumerate(sets, start=1):
-        o = pd.read_csv(os.path.join(results, ds, "tables", "outcomes_main.csv"))
-        cf = os.path.join(results, ds, "tables", "confusion_main.csv")
-        conf = pd.read_csv(cf, index_col=0) if os.path.exists(cf) else None
-        panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'bcd'[j - 1]}) {title}", conf)
-    h_a = [Line2D([], [], ls="none", marker="o", ms=3.5, mew=0, color=GREY),
-           Line2D([], [], ls="none", marker="D", ms=4.2, color="#0b0b0b"),
-           Line2D([], [], color="#0b0b0b", lw=0.9, ls=(0, (3, 2)))]
-    l_a = ["One run", "Mean", r"Target $\alpha$"]
-    h, lab = axes[1].get_legend_handles_labels()
-    order = [lab.index(k) for k in ("Novel", "Wrong family", "Missed", "LightGBM gate alone")]
-    h, lab = [h[i] for i in order], [lab[i] for i in order]
-    fig.legend(h_a + h, l_a + lab, loc="outside lower center", ncol=7, frameon=False,
-               handlelength=1.8, columnspacing=1.6, handletextpad=0.5)
-    fig.get_layout_engine().set(w_pad=0.04, wspace=0.06)
-    save(fig, out, "fig_results")
+    """Fig. 2: what COAT does with the flows of each unseen family (three panels, large text)."""
+    rc = {"font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9.5, "legend.fontsize": 9,
+          "xtick.labelsize": 8.5, "ytick.labelsize": 8.5}
+    with plt.rc_context(rc):
+        fig, axes = plt.subplots(1, 3, figsize=(FULL_W, 2.05), layout="constrained")
+        for j, (ds, title) in enumerate(sets):
+            o = pd.read_csv(os.path.join(results, ds, "tables", "outcomes_main.csv"))
+            cf = os.path.join(results, ds, "tables", "confusion_main.csv")
+            conf = pd.read_csv(cf, index_col=0) if os.path.exists(cf) else None
+            panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'abc'[j]}) {title}", conf)
+        h, lab = axes[0].get_legend_handles_labels()
+        order = [lab.index(k) for k in ("Novel", "Wrong family", "Missed", "LightGBM gate alone")]
+        h, lab = [h[i] for i in order], [lab[i] for i in order]
+        fig.legend(h, lab, loc="outside lower center", ncol=4, frameon=False,
+                   handlelength=2.0, columnspacing=2.2, handletextpad=0.6)
+        fig.get_layout_engine().set(w_pad=0.04, wspace=0.08)
+        save(fig, out, "fig_results")
 
 
 def fig_alpha_beta(results: str, out: str, sets) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(COL_W, 1.62), layout="constrained")
-    for ds, title in sets:
-        sab = pd.read_csv(os.path.join(results, ds, "tables", "sensitivity_alpha_beta.csv"))
-        st = DS_STYLE[ds]
-        a = sab[np.isclose(sab.beta, 0.05)].sort_values("alpha")
-        axes[0].plot(100 * a.alpha, 100 * a.zd_alert, color=st["color"], ls=st["ls"], marker=st["marker"],
-                     ms=3, lw=1.0, label=title)
-        b = sab[np.isclose(sab.alpha, 0.01)].sort_values("beta")
-        axes[1].plot(100 * b.beta, 100 * b.zd_novel, color=st["color"], ls=st["ls"], marker=st["marker"],
-                     ms=3, lw=1.0)
-        axes[1].plot(100 * b.beta, 100 * b.known_false_novel_given_alert, color=st["color"], ls=":",
-                     marker=st["marker"], mfc="white", ms=3, lw=0.9)
-    axes[1].plot([1, 20], [1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
-    axes[0].set_xscale("log")
-    axes[0].set_xticks([0.1, 0.5, 1, 5, 20])
-    axes[0].set_xticklabels(["0.1", "0.5", "1", "5", "20"])
-    axes[0].set_xlabel(r"$\alpha$ (%)")
-    axes[0].set_ylabel("Share of flows (%)")
-    axes[0].set_title("(a) Unseen flows alerted", pad=3)
-    axes[1].set_xscale("log")
-    axes[1].set_xticks([1, 2, 5, 10, 20])
-    axes[1].set_xticklabels(["1", "2", "5", "10", "20"])
-    axes[1].set_xlabel(r"$\beta$ (%)")
-    axes[1].set_title("(b) Flagged novel", pad=3)
-    for ax in axes:
-        ax.set_ylim(0, 100)
-        ax.grid(True, which="major")
-        tidy(ax)
-    h, lab = axes[0].get_legend_handles_labels()
-    h += [Line2D([], [], color="#0b0b0b", lw=1.0, marker="o", ms=3),
-          Line2D([], [], color="#0b0b0b", lw=0.9, ls=":", marker="o", mfc="white", ms=3),
-          Line2D([], [], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)))]
-    lab += ["Unseen flows", "Known attacks", r"Bound $\beta$"]
-    fig.legend(h, lab, loc="outside lower center", ncol=3, frameon=False, handlelength=2.2,
-               columnspacing=1.0, handletextpad=0.4)
-    save(fig, out, "fig_alpha_beta")
+    """Fig. 3: (a) unseen flows alerted and benign false alarms against alpha (beta = 5%);
+    (b) unseen flows and alerted known attacks flagged novel against beta (alpha = 1%)."""
+    rc = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8.5, "legend.fontsize": 8,
+          "xtick.labelsize": 8, "ytick.labelsize": 8}
+    with plt.rc_context(rc):
+        fig, axes = plt.subplots(1, 2, figsize=(COL_W, 1.66), layout="constrained")
+        for ds, title in sets:
+            sab = pd.read_csv(os.path.join(results, ds, "tables", "sensitivity_alpha_beta.csv"))
+            st = DS_STYLE[ds]
+            a = sab[np.isclose(sab.beta, 0.05)].sort_values("alpha")
+            axes[0].plot(100 * a.alpha, 100 * a.zd_alert, color=st["color"], ls="-", marker=st["marker"],
+                         ms=3.2, lw=1.1, label=title)
+            axes[0].plot(100 * a.alpha, 100 * a.benign_fpr, color=st["color"], ls=":", marker=st["marker"],
+                         mfc="white", ms=3.2, lw=1.0)
+            b = sab[np.isclose(sab.alpha, 0.01)].sort_values("beta")
+            axes[1].plot(100 * b.beta, 100 * b.zd_novel, color=st["color"], ls="-", marker=st["marker"],
+                         ms=3.2, lw=1.1)
+            axes[1].plot(100 * b.beta, 100 * b.known_false_novel_given_alert, color=st["color"], ls=":",
+                         marker=st["marker"], mfc="white", ms=3.2, lw=1.0)
+        axes[0].plot([0.1, 20], [0.1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
+        axes[1].plot([1, 20], [1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
+        axes[0].set_xscale("log")
+        axes[0].set_yscale("log")
+        axes[0].set_xticks([0.1, 1, 10])
+        axes[0].set_xticklabels(["0.1", "1", "10"])
+        axes[0].set_yticks([0.1, 1, 10, 100])
+        axes[0].set_yticklabels(["0.1", "1", "10", "100"])
+        axes[0].set_ylim(0.07, 110)
+        axes[0].set_xlabel(r"$\alpha$ (%)")
+        axes[0].set_ylabel("Flows (%)")
+        axes[0].set_title("(a) Alerted", pad=3)
+        axes[1].set_xscale("log")
+        axes[1].set_xticks([1, 2, 5, 10, 20])
+        axes[1].set_xticklabels(["1", "2", "5", "10", "20"])
+        axes[1].set_ylim(0, 100)
+        axes[1].set_xlabel(r"$\beta$ (%)")
+        axes[1].set_title("(b) Flagged novel", pad=3)
+        for ax in axes:
+            ax.minorticks_off()
+            ax.grid(True, which="major")
+            tidy(ax)
+        # data sets inside the empty upper left of (b); line styles in one row below both panels
+        h, lab = axes[0].get_legend_handles_labels()
+        axes[1].legend(h, lab, loc="upper left", frameon=False, handlelength=1.8, borderaxespad=0.2,
+                       labelspacing=0.3)
+        hs = [Line2D([], [], color="#0b0b0b", lw=1.1, marker="o", ms=3.2),
+              Line2D([], [], color="#0b0b0b", lw=1.0, ls=":", marker="o", mfc="white", ms=3.2),
+              Line2D([], [], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)))]
+        fig.legend(hs, ["Unseen flows", "Benign (a) or known (b)", "Target level"],
+                   loc="outside lower center", ncol=3, frameon=False, handlelength=1.8,
+                   columnspacing=0.9, handletextpad=0.4)
+        save(fig, out, "fig_alpha_beta")
 
 
 def fig_confusion(results: str, out: str, sets) -> None:

@@ -69,18 +69,18 @@ p < 10^-174; Wilcoxon signed-rank tests with Holm correction, COAT against each 
 score: every adjusted p < 10^-5. Full tables are in `results/<dataset>/tables/`,
 the tests in `results/summary/stats.json`, per-run outputs in `results/<dataset>/raw/`.
 
-![false alarms and per-family outcomes](results/figures/fig_results.png)
+![per-family outcomes](results/figures/fig_results.png)
 
-(a) The benign false-alarm rate of COAT in every run at `alpha = 1%` (grey dots; black
-diamond: mean; dashed line: the target). (b) to (d) What COAT does with the flows of each
-unseen family at `alpha = 1%`, `beta = 5%` (blue: flagged as novel; orange: alerted with a
+What COAT does with the flows of each unseen family at `alpha = 1%`, `beta = 5%` on
+(a) CICIoT2023, (b) TON_IoT and (c) UNSW-NB15 (blue: flagged as novel; orange: alerted with a
 wrong known family, labelled with the family that received most of them; grey: missed). The
 black tick marks the share of the family's flows that the LightGBM gate alone alerts on.
 
 ![alpha and beta](results/figures/fig_alpha_beta.png)
 
-Effect of the two levels: (a) unseen flows alerted against `alpha` (`beta = 5%`); (b) unseen
-flows and alerted known attacks flagged novel against `beta` (`alpha = 1%`), with the bound.
+Effect of the two levels: (a) unseen flows (solid) and benign flows (dotted) alerted against
+`alpha` (`beta = 5%`), with the target `alpha` dashed; (b) unseen flows (solid) and alerted
+known attacks (dotted) flagged novel against `beta` (`alpha = 1%`), with the bound dashed.
 
 ### Cross-data-set check
 
@@ -122,6 +122,20 @@ from alerted unseen flows, and how many unseen flows it flags as novel):
 Sensitivity to the number of neighbours `k`:
 
 ![k sensitivity](results/figures/fig_sensitivity.png)
+
+## Model settings
+
+The settings were fixed before any run and are the same for every data set (Section 4.2 of the
+paper; defaults in `src/cotriage/`).
+
+| Model | Settings |
+|---|---|
+| LightGBM (`scores.py`) | at most 400 trees, learning rate 0.1, 63 leaves, row and feature sampling 0.8, balanced class weights, early stopping after 30 rounds on the tuning split |
+| Encoder (`deep.py`) | 256-unit input layer, two residual blocks of width 256, dropout 0.1, 64-dimensional embedding, linear head; AdamW, learning rate 1e-3 with cosine decay, weight decay 1e-4; 12 epochs of 60,000 flows in class-balanced batches of about 512; cross-entropy plus supervised contrastive loss with temperature 0.1 and equal weights |
+| kNN scores | k = 10 |
+| Isolation Forest | 200 trees |
+| Autoencoder | hidden layers of 32, 12 and 32 units, batch 256, learning rate 1e-3, early stopping |
+| ODIN / ReAct / OpenMax (`deep.py`, `ood.py`) | temperature 1000 with the input step chosen on known tuning flows / activations clipped at their 90th percentile on the fitting split / Weibull tail of 20 |
 
 ## Reproduce
 
