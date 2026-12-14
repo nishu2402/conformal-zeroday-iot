@@ -17,12 +17,12 @@ that family ends in one of three ways: it passes silently as benign, it raises a
 under the wrong known family, or it is flagged as novel. COAT (conformal open-set triage)
 is a two-stage detector with an error rate fixed in advance at each stage.
 
-1. **Alert gate.** A flow raises an alert only when it fails a conformal test against benign
+1. Stage 1, the alert gate: a flow raises an alert only when it fails a conformal test against benign
    traffic, so the expected benign false-alarm rate stays at or below `alpha`. The score is
    the larger of two tail ranks: one from a LightGBM classifier (`1 - p(benign | x)`) and one
    from the cosine distance to the `k` nearest benign flows in the embedding of a residual
    network trained with cross-entropy plus a supervised contrastive loss (JAX).
-2. **Attribution among alerts.** Each alert is tested against every known family with
+2. Stage 2, attribution among alerts: each alert is tested against every known family with
    label-conditional conformal p-values. Each family is calibrated only on its calibration
    flows that the gate alerts at the same `alpha`, so the bound holds among alerts: an
    alerted flow of a known family is called novel with probability at most `beta`. Per
@@ -65,8 +65,8 @@ CICIoT2023 columns; see `data/README.md`). A single-feature probe
 
 Over all 125 (data set, family, seed) blocks, COAT has the best mean AUROC rank of the
 thirteen scores, 1.92 against 2.93 for the LightGBM gate. Friedman test: chi2 = 855.2,
-p < 10^-174; Wilcoxon signed-rank tests with Holm correction, COAT against each other
-score: every adjusted p < 10^-5. Full tables are in `results/<dataset>/tables/`,
+$p<10^{-174}$; Wilcoxon signed-rank tests with Holm correction, COAT against each other
+score: every adjusted $p<10^{-5}$. Full tables are in `results/<dataset>/tables/`,
 the tests in `results/summary/stats.json`, per-run outputs in `results/<dataset>/raw/`.
 
 ![per-family outcomes](results/figures/fig_results.png)
@@ -142,7 +142,7 @@ paper; defaults in `src/cotriage/`).
 ```bash
 git clone https://github.com/nishu2402/conformal-zeroday-iot.git
 cd conformal-zeroday-iot
-python -m venv .venv && source .venv/bin/activate
+python3.13 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 bash run_all.sh /path/to/CICIoT2023/MERGED_CSV \
@@ -156,6 +156,12 @@ a CICIoT2023 comparison run with the window columns kept and the cross-data-set 
 (about 4 hours on a 2-core CPU), aggregates the results with the significance tests, draws
 the figures, measures latency and writes the LaTeX numbers and tables used in the paper
 (`paper_numbers/`). `data/README.md` gives the sources, hashes and counts.
+
+The pinned numpy needs Python 3.12 or newer; the paper used 3.13. On a Mac, the system
+`python3` is often older, so install Python 3.13 first (python.org or `brew install python@3.13`).
+In VS Code, run "Python: Select Interpreter" and pick `.venv/bin/python`; the repository's
+`.vscode/settings.json` makes it the default for new workspaces. With another interpreter
+selected, Pylance reports `numpy` and `pandas` as unresolved imports.
 
 ## Repository layout
 
@@ -221,7 +227,7 @@ Please also cite the data sets:
 * Moustafa, N., Slay, J.: 'UNSW-NB15: A comprehensive data set for network intrusion
   detection systems (UNSW-NB15 network data set)'. Proc. MilCIS, 2015, pp. 1-6.
 
-## License
+## Licence
 
 Code: MIT (see `LICENSE`). The data sets are distributed by their authors under their own
 terms (CICIoT2023: Canadian Institute for Cybersecurity; TON_IoT and UNSW-NB15: UNSW

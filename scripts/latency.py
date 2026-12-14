@@ -21,6 +21,18 @@ import time
 import numpy as np
 import pandas as pd
 
+
+def cpu_model() -> str:
+    """CPU model name from /proc/cpuinfo (Linux), so the timing can be tied to its hardware."""
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from cotriage.conformal import TailRank, conformal_pvalues  # noqa: E402
 from cotriage.data import LABEL_COL, assign_splits  # noqa: E402
@@ -117,6 +129,7 @@ def main() -> None:
         "encoder_parameters": n_params,
         "lightgbm_trees_per_class": clf.best_iter,
         "cpu": platform.processor() or platform.machine(),
+        "cpu_model": cpu_model(),
         "cpu_count": os.cpu_count(),
         "python": platform.python_version(),
     }

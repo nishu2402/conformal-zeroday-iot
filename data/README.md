@@ -23,11 +23,11 @@ python scripts/prepare_datasets.py --dataset unswnb15   --raw /path/to/UNSW_NB15
    user agents, certificate subjects and DNS names (TON_IoT: `ts`, `src_ip`, `src_port`,
    `dst_ip`, `dst_port`, `dns_query`, `ssl_subject`, `ssl_issuer`, `http_uri`,
    `http_user_agent`; UNSW-NB15: `id`). They tie a flow to a testbed host or capture
-   session rather than to its behaviour. The label columns are, of course, not features.
+   session rather than to its behaviour. The label columns are not features either.
 2. Rows with missing or infinite values are dropped.
 3. Exact copies (same learning feature vector **and** same label) are reduced to one.
    A vector that occurs under several labels keeps one copy per label, because the
-   classes genuinely overlap there; the manifests report how many such vectors exist.
+   classes overlap there; the manifests report how many such vectors exist.
 4. Each attack label is capped at 10,000 rows and benign traffic at 50,000 rows
    (random sample, seed 2027).
 5. Columns that separate classes because of how the data set was built are excluded from
@@ -55,19 +55,19 @@ The official download areas were not reachable from the machine that ran the
 experiments, so the files were taken from public copies and checked against published
 counts.
 
-* **CICIoT2023**: `github.com/ericshen48763/CICIoT2023_NTPU_NDAPAI`, commit `a2536751`,
+* CICIoT2023: `github.com/ericshen48763/CICIoT2023_NTPU_NDAPAI`, commit `a2536751`,
   folder `Data/`, which stores each Merged file in four parts. The per-class counts of
   `Merged01` match, label for label, the counts published by a different project
   (`github.com/Pranusha29/IoT-Intrusion-Detection-System`,
   `results/class_distribution_Merged01.csv`). SHA-256 of the twelve parts are in
   `ciciot2023_manifest.json`. `prepare_datasets.py` accepts the original `MergedXX.csv`
   files or the split parts.
-* **TON_IoT**: `github.com/PatrickYanZihui/TON_IOT_Intrusion_Detection`, commit `b95dbc38`,
+* TON_IoT: `github.com/PatrickYanZihui/TON_IOT_Intrusion_Detection`, commit `b95dbc38`,
   `rawDataSet/Train_Test_Network.csv` (SHA-256 `4c582e07...59b7`). A second, independent
   copy (`github.com/NedasN/AI-IoT-Intrusion-Detection-Model`, commit `5c768ed2`) parses to
   exactly the same 461,043 rows and 45 columns. Type counts: normal 300,000; backdoor, DDoS,
   DoS, injection, password, ransomware, scanning and XSS 20,000 each; MITM 1,043.
-* **UNSW-NB15**: `github.com/notsodubeyous/IoT-Network-Intrusion-Detection-System-UNSW-NB15`,
+* UNSW-NB15: `github.com/notsodubeyous/IoT-Network-Intrusion-Detection-System-UNSW-NB15`,
   commit `1a5f864d`, `datasets/UNSW_NB15.csv` (SHA-256 `bec7dd5e...48fa`). Its 175,341 rows
   and category counts (Normal 56,000; Generic 40,000; Exploits 33,393; Fuzzers 18,184;
   DoS 12,264; Reconnaissance 10,491; Analysis 2,000; Backdoor 1,746; Shellcode 1,133;
@@ -78,7 +78,7 @@ If you download the original files instead, compare the raw label counts with
 
 ## CICIoT2023: window-scaled columns
 
-The dataset authors summarise each flow over a window of packets: 100 packets for DDoS,
+The authors of the data set summarise each flow over a window of packets: 100 packets for DDoS,
 DoS and Mirai and 10 packets for benign, Recon, spoofing, web and brute-force traffic
 (Neto et al., 2023, Section 4). Six columns depend on that window:
 
