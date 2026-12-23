@@ -12,7 +12,7 @@ fig_alpha_beta    Fig. 3 of the paper. (a) shares of unseen and of benign flows 
 fig_confusion     known family given to alerted unseen flows (rows: held-out family).
 fig_cross         cross-data-set check: false alarms with source and with target calibration.
 fig_tradeoff      share of unseen flows alerted against the benign false-alarm rate.
-fig_validity      false-alarm rate against alpha for every calibrated gate.
+fig_validity      false-alarm rate against alpha for six of the eight calibrated gates.
 fig_auroc         AUROC of every score on every data set.
 fig_stage2        Stage-2 view: AUROC (known attacks vs unseen) and share flagged novel.
 fig_sensitivity   AUROC of deep kNN and COAT against the neighbourhood size k.
@@ -149,9 +149,12 @@ def panel_validity(ax, results: str, sets) -> None:
     tidy(ax)
 
 
-def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None, label_size=8.0,
-                   min_label=24) -> None:
+def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None, label_size=8.0) -> list:
+    """Stacked outcome bars; returns the in-bar labels with their segment and tick for fit_labels."""
     o = out[out.system == "Gate-COAT"].set_index("heldout").reindex(fams)
+    sup = out[out.system == "Gate-Sup"].set_index("heldout").reindex(fams)
+    tick = 100 * sup["zd_alert"].to_numpy()
+    labels = []
     y = np.arange(len(fams))[::-1]
     left = np.zeros(len(fams))
     for key, col, lab, hatch in OUTCOME:
@@ -160,16 +163,16 @@ def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None, lab
                 hatch=hatch, label=lab)
         if key == "zd_misattr" and conf is not None:
             # name the known family that received most of the wrong-family alerts
-            for yi, f, l0, w in zip(y, fams, left, v):
-                if f not in conf.index or w < min_label:
+            for yi, f, l0, w, tk in zip(y, fams, left, v, tick):
+                if f not in conf.index or not w > 0:
                     continue
                 to = conf.loc[f].idxmax()
-                ax.text(l0 + w / 2, yi, SHORT.get(to, to), ha="center", va="center", fontsize=label_size,
-                        color="#0b0b0b", zorder=6,
-                        bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.9))
+                t = ax.text(l0 + w / 2, yi, SHORT.get(to, to), ha="center", va="center",
+                            fontsize=label_size, color="#0b0b0b", zorder=6,
+                            bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.9))
+                labels.append((t, l0, l0 + w, tk))
         left += v
-    sup = out[out.system == "Gate-Sup"].set_index("heldout").reindex(fams)
-    ax.plot(100 * sup["zd_alert"].to_numpy(), y, ls="none", marker="|", ms=11, mew=1.8,
+    ax.plot(tick, y, ls="none", marker="|", ms=11, mew=1.8,
             color="#0b0b0b", label="LightGBM gate alone", zorder=7)
     ax.set_title(title, pad=3)
     ax.set_yticks(y)
@@ -178,6 +181,24 @@ def panel_outcomes(ax, out: pd.DataFrame, fams: list, title: str, conf=None, lab
     ax.set_xlabel("Unseen flows (%)")
     ax.tick_params(axis="y", length=0)
     tidy(ax, keep=("bottom",))
+    return labels
+
+
+def fit_labels(fig, ax, labels: list, gap: float = 1.0) -> None:
+    """Keep an in-bar label only where it fits its segment, and move it clear of the tick."""
+    renderer = fig.canvas.get_renderer()
+    inv = ax.transData.inverted()
+    for t, lo, hi, tick in labels:
+        box = t.get_bbox_patch().get_window_extent(renderer)
+        half = (inv.transform((box.x1, 0))[0] - inv.transform((box.x0, 0))[0]) / 2
+        spans = [(lo, hi)]
+        if lo < tick < hi:
+            spans = sorted([(lo, tick - gap), (tick + gap, hi)], key=lambda s: s[0] - s[1])
+        a, b = spans[0]
+        if b - a < 2 * half + gap:
+            t.remove()
+        elif not a + half <= (lo + hi) / 2 <= b - half:
+            t.set_x((a + b) / 2)
 
 
 def panel_tradeoff(ax, cur: pd.DataFrame, title: str, first: bool) -> None:
@@ -209,18 +230,22 @@ def fig_results(results: str, out: str, sets) -> None:
     rc = {"font.size": 9, "axes.labelsize": 9, "axes.titlesize": 9.5, "legend.fontsize": 9,
           "xtick.labelsize": 8.5, "ytick.labelsize": 8.5}
     with plt.rc_context(rc):
-        fig, axes = plt.subplots(1, 3, figsize=(FULL_W, 2.05), layout="constrained")
+        fig, axes = plt.subplots(1, 3, figsize=(FULL_W, 1.97), layout="constrained")
+        labels = []
         for j, (ds, title) in enumerate(sets):
             o = pd.read_csv(os.path.join(results, ds, "tables", "outcomes_main.csv"))
             cf = os.path.join(results, ds, "tables", "confusion_main.csv")
             conf = pd.read_csv(cf, index_col=0) if os.path.exists(cf) else None
-            panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'abc'[j]}) {title}", conf)
+            labels.append(panel_outcomes(axes[j], o, FAMILY_ORDER[ds], f"({'abc'[j]}) {title}", conf))
         h, lab = axes[0].get_legend_handles_labels()
         order = [lab.index(k) for k in ("Novel", "Wrong family", "Missed", "LightGBM gate alone")]
         h, lab = [h[i] for i in order], [lab[i] for i in order]
         fig.legend(h, lab, loc="outside lower center", ncol=4, frameon=False,
                    handlelength=2.0, columnspacing=2.2, handletextpad=0.6)
         fig.get_layout_engine().set(w_pad=0.04, wspace=0.08)
+        fig.canvas.draw()                      # settle the layout before measuring the labels
+        for ax, items in zip(axes, labels):
+            fit_labels(fig, ax, items)
         save(fig, out, "fig_results")
 
 
@@ -245,7 +270,8 @@ def fig_alpha_beta(results: str, out: str, sets) -> None:
             axes[1].plot(100 * b.beta, 100 * b.known_false_novel_given_alert, color=st["color"], ls=":",
                          marker=st["marker"], mfc="white", ms=3.2, lw=1.0)
         axes[0].plot([0.1, 20], [0.1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
-        axes[1].plot([1, 20], [1, 20], color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
+        level = np.linspace(1, 20, 200)        # y = beta is a curve on a log x axis
+        axes[1].plot(level, level, color="#0b0b0b", lw=0.8, ls=(0, (3, 2)), zorder=1)
         axes[0].set_xscale("log")
         axes[0].set_yscale("log")
         axes[0].set_xticks([0.1, 1, 10])
@@ -259,7 +285,8 @@ def fig_alpha_beta(results: str, out: str, sets) -> None:
         axes[1].set_xscale("log")
         axes[1].set_xticks([1, 2, 5, 10, 20])
         axes[1].set_xticklabels(["1", "2", "5", "10", "20"])
-        axes[1].set_ylim(0, 100)
+        axes[1].set_ylim(0, 122)               # headroom keeps the legend clear of the lines
+        axes[1].set_yticks([0, 50, 100])
         axes[1].set_xlabel(r"$\beta$ (%)")
         axes[1].set_title("(b) Flagged novel", pad=3)
         for ax in axes:

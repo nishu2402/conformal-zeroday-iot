@@ -59,22 +59,23 @@ CICIoT2023 columns; see `data/README.md`). A single-feature probe
 | Benign false-alarm rate of the closed-set LightGBM | 13.2% | 1.2% | 13.1% |
 | Unseen flows missed: COAT | 45.8% | 40.1% | 22.9% |
 | Unseen flows missed: LightGBM gate / LightGBM + raw kNN | 47.3% / 43.0% | 43.1% / 57.5% | 29.7% / 30.2% |
-| Unseen flows flagged as novel by COAT | 20.0% | 46.1% | 8.8% |
+| Unseen flows flagged as novel: COAT / LightGBM + raw kNN | 20.0% / 20.6% | 46.1% / 30.2% | 8.8% / 9.5% |
 | Alerted known attacks called novel by COAT (bound 5%) | 2.8% | 3.7% | 0.8% |
 | Stage 2 AUROC, alerted known attacks vs alerted unseen flows | 0.779 | 0.907 | 0.616 |
 
 Over all 125 (data set, family, seed) blocks, COAT has the best mean AUROC rank of the
 thirteen scores, 1.92 against 2.93 for the LightGBM gate. Friedman test: chi2 = 855.2,
-$p<10^{-174}$; Wilcoxon signed-rank tests with Holm correction, COAT against each other
-score: every adjusted $p<10^{-5}$. Full tables are in `results/<dataset>/tables/`,
+p < 1e-174; Wilcoxon signed-rank tests with Holm correction, COAT against each other
+score: every adjusted p < 1e-5. Full tables are in `results/<dataset>/tables/`,
 the tests in `results/summary/stats.json`, per-run outputs in `results/<dataset>/raw/`.
 
 ![per-family outcomes](results/figures/fig_results.png)
 
 What COAT does with the flows of each unseen family at `alpha = 1%`, `beta = 5%` on
 (a) CICIoT2023, (b) TON_IoT and (c) UNSW-NB15 (blue: flagged as novel; orange: alerted with a
-wrong known family, labelled with the family that received most of them; grey: missed). The
-black tick marks the share of the family's flows that the LightGBM gate alone alerts on.
+wrong known family; grey: missed). Where it fits, a label names the known family that received
+most of the wrong-family alerts. The black tick marks the share of the family's flows that the
+LightGBM gate alone alerts on.
 
 ![alpha and beta](results/figures/fig_alpha_beta.png)
 
@@ -107,7 +108,7 @@ seeds; markers at `alpha = 1%`):
 
 ![trade-off](results/figures/fig_tradeoff.png)
 
-False-alarm rate divided by `alpha` for every calibrated gate (1 means exactly on target):
+False-alarm rate divided by `alpha` for six of the eight calibrated gates (1 means exactly on target):
 
 ![validity](results/figures/fig_validity.png)
 

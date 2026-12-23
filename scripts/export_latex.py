@@ -42,7 +42,7 @@ OUTCOME_ROWS = [("ClosedSet", None, "Closed-set LightGBM", False),
                 ("Gate-DMaha", "DMaha", "Mahalanobis~\\cite{lee2018mahalanobis}", True),
                 ("Gate-DkNN", "DkNN", "Deep $k$NN~\\cite{sun2022knn}", True),
                 ("Gate-Sup", "Sup", "LightGBM gate", True),
-                ("Gate-CombRaw/raw-attr", "CombRaw", "LightGBM + raw $k$NN", True),
+                ("Gate-CombRaw", "CombRaw", "LightGBM + raw $k$NN", True),   # shared Stage 2, like every gate
                 ("Gate-COAT", "COAT", "\\textbf{COAT}", True)]
 # Stage-2 ablations are reported in the text (macros nov*Attr*); add rows here to tabulate them,
 # e.g. ("Gate-COAT/deep-attr", "COAT, Stage 2 on embedding only").
@@ -338,7 +338,7 @@ def main() -> None:
         # lowest missed-detection rate among the calibrated gates other than COAT
         gates = {"Gate-IF": "Isolation Forest", "Gate-AE": "the autoencoder", "Gate-kNN": "raw $k$NN",
                  "Gate-DMaha": "Mahalanobis", "Gate-DkNN": "deep $k$NN", "Gate-Sup": "the LightGBM gate",
-                 "Gate-CombRaw/raw-attr": "LightGBM + raw $k$NN"}
+                 "Gate-CombRaw": "LightGBM + raw $k$NN"}
         other = S.loc[[g for g in gates if g in S.index], "zd_silent"].sort_values()
         M.add(f"silBestOther{s}", pct(other.iloc[0]))
         M.add(f"silBestOtherName{s}", gates[other.index[0]])
@@ -373,6 +373,11 @@ def main() -> None:
             if len(bb):
                 M.add(f"budOne{mac}{s}", pct(bb["alert"].mean()))
 
+    # smallest share of flows COAT alerts on over the unseen flood families
+    floods = {"ciciot2023": ["DDoS", "DoS", "Mirai"], "toniot": ["DDoS", "DoS"], "unswnb15": ["DoS"]}
+    M.add("floodAlertMin", pct(min(
+        D[ds]["out"].set_index(["system", "heldout"]).loc["Gate-COAT"].loc[fams, "zd_alert"].min()
+        for ds, fams in floods.items())))
     M.add("faCoatMaxAll", pct(fa_max_all, 2))
     M.add("valCoatMin", pct(min(coat_fa), 2))
     M.add("valCoatMax", pct(max(coat_fa), 2))
